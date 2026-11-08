@@ -7,6 +7,7 @@ import { isSideways } from "./cards";
 import { CounterView } from "./CounterView";
 import { ChipView, CoinView, DieView, PawnView, TimerView } from "./GamePieces";
 import { arrowHeadPath, smoothPath } from "./geometry";
+import { MarkdownText } from "./MarkdownText";
 import { PackView } from "./PackArt";
 import type { Layer, LayerType, Point } from "./types";
 
@@ -34,7 +35,10 @@ type LayerViewProps = {
   onPieceDoubleClick: (id: string) => void;
   onLayerDoubleClick: (id: string) => void;
   onTextChange: (id: string, text: string, height: number) => void;
-  onTextEditEnd: (id: string) => void;
+  // `height`: how tall the finished text is once shown as Markdown.
+  onTextEditEnd: (id: string, height: number | null) => void;
+  // Ticks or unticks the task list item that starts at `offset` in the text.
+  onTextToggleTask: (id: string, offset: number) => void;
 };
 
 export const LayerView = memo(function LayerView({ flipped, pop, ...props }: LayerViewProps) {
@@ -79,6 +83,7 @@ function LayerContent({
   onLayerDoubleClick,
   onTextChange,
   onTextEditEnd,
+  onTextToggleTask,
 }: Omit<LayerViewProps, "flipped"> & { layer: Readonly<Layer> }) {
 
   const common = {
@@ -163,15 +168,16 @@ function LayerContent({
               fontSize={layer.fontSize}
               color={layer.color}
               onChange={(text, height) => onTextChange(id, text, height)}
-              onDone={() => onTextEditEnd(id)}
+              onDone={(height) => onTextEditEnd(id, height)}
             />
           ) : (
-            <div
-              className="h-full w-full cursor-default whitespace-pre-wrap break-words p-1 leading-snug select-none"
-              style={{ fontSize: layer.fontSize, color: layer.color }}
-            >
-              {layer.text}
-            </div>
+            <MarkdownText
+              text={layer.text}
+              fontSize={layer.fontSize}
+              color={layer.color}
+              onToggleTask={(offset) => onTextToggleTask(id, offset)}
+              className="min-h-full w-full cursor-default select-none"
+            />
           )}
         </foreignObject>
       );
@@ -263,9 +269,11 @@ function TextEditor({
   fontSize: number;
   color: string;
   onChange: (text: string, height: number) => void;
-  onDone: () => void;
+  onDone: (renderedHeight: number | null) => void;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  // An invisible copy of the text as Markdown, to measure how tall the box is once editing ends.
+  const measureRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const el = ref.current;
@@ -275,23 +283,28 @@ function TextEditor({
   }, []);
 
   return (
-    <textarea
-      ref={ref}
-      value={text}
-      placeholder="Type something"
-      onPointerDown={(e) => e.stopPropagation()}
-      onChange={(e) => {
-        const el = e.currentTarget;
-        el.style.height = "auto";
-        onChange(el.value, el.scrollHeight);
-        el.style.height = "";
-      }}
-      onBlur={onDone}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") e.currentTarget.blur();
-      }}
-      className="block h-full w-full resize-none overflow-hidden bg-transparent p-1 leading-snug outline-none placeholder:text-zinc-400"
-      style={{ fontSize, color }}
-    />
+    <div className="relative h-full w-full">
+      <textarea
+        ref={ref}
+        value={text}
+        placeholder="Type something (Markdown works)"
+        onPointerDown={(e) => e.stopPropagation()}
+        onChange={(e) => {
+          const el = e.currentTarget;
+          el.style.height = "auto";
+          onChange(el.value, el.scrollHeight);
+          el.style.height = "";
+        }}
+        onBlur={() => onDone(measureRef.current ? measureRef.current.offsetHeight : null)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) e.currentTarget.blur();
+        }}
+        className="block h-full w-full resize-none overflow-hidden bg-transparent p-1 leading-snug outline-none placeholder:text-zinc-400"
+        style={{ fontSize, color }}
+      />
+      <div ref={measureRef} aria-hidden className="pointer-events-none invisible absolute inset-x-0 top-0">
+        <MarkdownText text={text} fontSize={fontSize} color={color} />
+      </div>
+    </div>
   );
 }

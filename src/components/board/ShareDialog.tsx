@@ -2,11 +2,13 @@
 
 import { useState, useTransition } from "react";
 import { inviteMember, leaveBoard, removeMember } from "@/app/actions/boards";
+import type { BoardMode } from "@/lib/boards";
 import { Icon } from "./Icon";
 
 export type BoardInfo = {
   id: string;
   name: string;
+  mode: BoardMode;
   isOwner: boolean;
   owner: { id: string; username: string };
   members: { id: string; username: string }[];

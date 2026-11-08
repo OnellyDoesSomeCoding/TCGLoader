@@ -66,7 +66,9 @@ import { Cursors, DraftPath, OthersDrafts, OthersSelections, SelectionBox } from
 import { PackRip } from "./PackArt";
 import { PackEditor } from "./PackEditor";
 import { MAX_PACK_COPIES, addToPack, newPack, packCards, ringAround, rollPack } from "./packs";
+import { toggleTask } from "./MarkdownText";
 import { PileBrowser } from "./PileBrowser";
+import { MAX_PDF_BYTES, MAX_PDF_PAGES, PDF_TYPE, isPdf, renderPdfPages } from "./pdf";
 import { MAX_IMAGE_BYTES, imageSize, uploadImageFile } from "./upload";
 import { ShareDialog, type BoardInfo } from "./ShareDialog";
 import { StyleBar, Toolbar, type ContextAction, type StyleControls } from "./Toolbar";
@@ -76,6 +78,7 @@ import {
   LONG_PRESS_MS,
   NARROW_QUERY,
   TAP_SLOP,
+  useDoubleClickThroughCapture,
   useDoubleTap,
   useMediaQuery,
 } from "./touch";
@@ -101,6 +104,11 @@ const DEFAULT_STYLE: Style = { color: "#1e1e1e", fill: "transparent", strokeWidt
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 5;
 const MAX_IMAGE_SIDE = 480;
+// PDF pages go on the board this wide, in a column with this much space between them.
+const PDF_PAGE_WIDTH = 640;
+const PDF_PAGE_GAP = 24;
+// How many pages upload at once.
+const PDF_UPLOAD_BATCH = 4;
 const MAX_SHEET_SIDE = 1200;
 const CARD_SPACING = 16;
 const COUNTER_COLOR = "#1971c2";
@@ -259,6 +267,8 @@ function insertGeometry(tool: InsertTool, origin: Point, p: Point, constrain: bo
 }
 
 export function Canvas({ board }: { board: BoardInfo }) {
+  // Notes boards have only the drawing tools and image and PDF uploads; no cards or game pieces.
+  const notes = board.mode === "notes";
   const rootRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -282,6 +292,8 @@ export function Canvas({ board }: { board: BoardInfo }) {
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [uploads, setUploads] = useState(0);
+  // PDFs being turned into page images.
+  const [readingPdfs, setReadingPdfs] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [cutTargetId, setCutTargetId] = useState<string | null>(null);
   // Images picked for "Load", waiting in the load dialog.
@@ -311,6 +323,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
   const narrow = useMediaQuery(NARROW_QUERY);
   const coarse = useMediaQuery(COARSE_QUERY);
   useDoubleTap(rootRef);
+  useDoubleClickThroughCapture(svgRef);
 
   const layerIds = useStorage((root) => root.layerIds);
   const selection = useSelf((me) => me.presence.selection);
@@ -418,6 +431,15 @@ export function Canvas({ board }: { board: BoardInfo }) {
     storage.get("layers").set(id, new LiveObject(layer));
     storage.get("layerIds").push(id);
     if (select) setMyPresence({ selection: [id] }, { addToHistory: true });
+  }, []);
+
+  /** Adds several layers as one undo step, and selects them. */
+  const insertLayers = useMutation(({ storage, setMyPresence }, entries: readonly [string, Layer][]) => {
+    for (const [id, layer] of entries) {
+      storage.get("layers").set(id, new LiveObject(layer));
+      storage.get("layerIds").push(id);
+    }
+    setMyPresence({ selection: entries.map(([id]) => id) }, { addToHistory: true });
   }, []);
 
   const updateLayer = useMutation(({ storage }, id: string, patch: Partial<Layer>) => {
@@ -545,7 +567,16 @@ export function Canvas({ board }: { board: BoardInfo }) {
       if (patch.color !== undefined && stroked) update.stroke = patch.color;
       if (patch.fill !== undefined && (type === "rectangle" || type === "ellipse")) update.fill = patch.fill;
       if (patch.strokeWidth !== undefined && stroked) update.strokeWidth = patch.strokeWidth;
-      if (patch.fontSize !== undefined && type === "text") update.fontSize = patch.fontSize;
+      if (patch.fontSize !== undefined && type === "text") {
+        const layer = l.toJSON();
+        if (layer.type === "text" && layer.fontSize !== patch.fontSize) {
+          // Scale the box with the text, so it still fits and wraps at the same words.
+          const scale = patch.fontSize / layer.fontSize;
+          update.fontSize = patch.fontSize;
+          update.width = layer.width * scale;
+          update.height = layer.height * scale;
+        }
+      }
       l.update(update as Partial<Layer>);
     }
   }, []);
@@ -1097,6 +1128,15 @@ export function Canvas({ board }: { board: BoardInfo }) {
     }
   }, []);
 
+  /** Ticks or unticks a task list item in a text box, reading the text as it is now. */
+  const toggleTextTask = useMutation(({ storage }, id: string, offset: number) => {
+    const l = storage.get("layers").get(id);
+    const layer = l?.toJSON();
+    if (!l || layer?.type !== "text") return;
+    const text = toggleTask(layer.text, offset);
+    if (text !== null) l.update({ text } as Partial<Layer>);
+  }, []);
+
   // ---- Helpers ----------------------------------------------------------
 
   function toWorld(e: { clientX: number; clientY: number }) {
@@ -1523,11 +1563,64 @@ export function Canvas({ board }: { board: BoardInfo }) {
     setTool("select");
   }
 
+  /**
+   * Turns each page of a PDF into an image, uploads them, and lays them out top to bottom in a
+   * column centered on `at`. The pages are grouped so the document moves as one.
+   */
+  async function addPdf(file: File, at: Point) {
+    if (file.size > MAX_PDF_BYTES) {
+      setNotice(`${file.name} is larger than ${MAX_PDF_BYTES / 1024 / 1024} MB.`);
+      return;
+    }
+    setReadingPdfs((n) => n + 1);
+    let rendered;
+    try {
+      rendered = await renderPdfPages(file);
+    } catch (error) {
+      setNotice(`Couldn't read ${file.name}: ${(error as Error).message}`);
+      return;
+    } finally {
+      setReadingPdfs((n) => n - 1);
+    }
+    const { pages, total } = rendered;
+    if (pages.length === 0) {
+      setNotice(`${file.name} has no pages.`);
+      return;
+    }
+
+    const urls: (string | null)[] = [];
+    for (let i = 0; i < pages.length; i += PDF_UPLOAD_BATCH) {
+      urls.push(...(await Promise.all(pages.slice(i, i + PDF_UPLOAD_BATCH).map((page) => uploadImage(page.file)))));
+    }
+
+    const groupId = pages.length > 1 ? nanoid() : undefined;
+    const entries: [string, Layer][] = [];
+    let y = at.y - (PDF_PAGE_WIDTH * pages[0].height) / pages[0].width / 2;
+    pages.forEach((page, i) => {
+      const height = (PDF_PAGE_WIDTH * page.height) / page.width;
+      const url = urls[i];
+      if (url) {
+        entries.push([
+          nanoid(),
+          { type: "image", x: at.x - PDF_PAGE_WIDTH / 2, y, width: PDF_PAGE_WIDTH, height, url, ...(groupId ? { groupId } : {}) },
+        ]);
+      }
+      y += height + PDF_PAGE_GAP;
+    });
+    if (entries.length === 0) return;
+    insertLayers(entries);
+    setTool("select");
+    if (total > pages.length) setNotice(`Only the first ${MAX_PDF_PAGES} of ${total} pages of ${file.name} were added.`);
+  }
+
+  /** Places image files and PDFs, each a little below and right of the one before. */
   function addImages(files: Iterable<File>, at: Point) {
     let offset = 0;
     for (const file of files) {
-      if (!file.type.startsWith("image/")) continue;
-      addImage(file, { x: at.x + offset, y: at.y + offset });
+      const p = { x: at.x + offset, y: at.y + offset };
+      if (isPdf(file)) addPdf(file, p);
+      else if (file.type.startsWith("image/")) addImage(file, p);
+      else continue;
       offset += 30;
     }
   }
@@ -1644,6 +1737,9 @@ export function Canvas({ board }: { board: BoardInfo }) {
         updateMyPresence({ pencilDraft: [[p.x, p.y]], pencilColor: style.color, pencilWidth: style.strokeWidth });
         break;
       case "text":
+        // Otherwise the mousedown that follows moves focus to the page, which blurs the new text
+        // box straight away, and an empty text box is removed when it loses focus.
+        e.preventDefault();
         createText(p);
         break;
       case "rectangle":
@@ -1926,21 +2022,38 @@ export function Canvas({ board }: { board: BoardInfo }) {
     }
   }
 
-  // Text editing keeps all keystrokes in one undo step.
-  function onLayerDoubleClick(id: string) {
-    if (tool !== "select") return;
+  /** Opens a text box for editing. All the keystrokes are one undo step. */
+  function editText(id: string) {
+    if (editingId === id) return;
     history.pause();
     setEditingId(id);
+  }
+
+  function onLayerDoubleClick(id: string) {
+    if (tool === "select") editText(id);
+  }
+
+  /** Enter with one text box selected edits it. Returns whether it did. */
+  function editSelectedText() {
+    if (editingId || selection.length !== 1 || selectedTypes[0] !== "text") return false;
+    editText(selection[0]);
+    return true;
   }
 
   function onTextChange(id: string, text: string, height: number) {
     updateLayer(id, { text, height });
   }
 
-  function onTextEditEnd(id: string) {
+  function onTextEditEnd(id: string, height: number | null) {
+    // Fit the box to the text as it's shown, with headings, lists and so on, rather than as typed.
+    if (height !== null && height > 0) updateLayer(id, { height: Math.ceil(height) });
     finishText(id);
     history.resume();
     setEditingId(null);
+  }
+
+  function onTextToggleTask(id: string, offset: number) {
+    if (tool === "select" && !editingId) toggleTextTask(id, offset);
   }
 
   // LayerView is memoized, so give it stable callbacks that call the latest handlers.
@@ -1957,6 +2070,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
     onLayerDoubleClick,
     onTextChange,
     onTextEditEnd,
+    onTextToggleTask,
   };
   const handlersRef = useRef(handlers);
   useLayoutEffect(() => {
@@ -1974,7 +2088,8 @@ export function Canvas({ board }: { board: BoardInfo }) {
       onPieceDoubleClick: (id: string) => handlersRef.current.onPieceDoubleClick(id),
       onLayerDoubleClick: (id: string) => handlersRef.current.onLayerDoubleClick(id),
       onTextChange: (id: string, text: string, height: number) => handlersRef.current.onTextChange(id, text, height),
-      onTextEditEnd: (id: string) => handlersRef.current.onTextEditEnd(id),
+      onTextEditEnd: (id: string, height: number | null) => handlersRef.current.onTextEditEnd(id, height),
+      onTextToggleTask: (id: string, offset: number) => handlersRef.current.onTextToggleTask(id, offset),
     }),
     [],
   );
@@ -2036,6 +2151,8 @@ export function Canvas({ board }: { board: BoardInfo }) {
     setSelection,
     addImages,
     viewportCenter,
+    notes,
+    editSelectedText,
   });
   useLayoutEffect(() => {
     keyHandlersRef.current = {
@@ -2050,6 +2167,8 @@ export function Canvas({ board }: { board: BoardInfo }) {
     setSelection,
     addImages,
     viewportCenter,
+    notes,
+    editSelectedText,
   };
   });
 
@@ -2085,10 +2204,13 @@ export function Canvas({ board }: { board: BoardInfo }) {
           e.preventDefault();
           h.deleteSelection();
         }
+      } else if (e.key === "Enter" && !mod && !e.altKey && h.editSelectedText()) {
+        // Don't let the Enter go on to type a new line in the box it just opened.
+        e.preventDefault();
       } else if (e.key === "Escape") {
         h.setSelection([]);
         setTool("select");
-      } else if (!mod && !e.altKey && key === "f") {
+      } else if (!mod && !e.altKey && key === "f" && !h.notes) {
         h.flipAtCursor();
       } else if (!mod && !e.altKey && TOOL_SHORTCUTS[key]) {
         setTool(TOOL_SHORTCUTS[key]);
@@ -2102,7 +2224,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
     }
     function onPaste(e: ClipboardEvent) {
       if (isTypingTarget(e.target)) return;
-      const files = Array.from(e.clipboardData?.files ?? []).filter((f) => f.type.startsWith("image/"));
+      const files = Array.from(e.clipboardData?.files ?? []).filter((f) => f.type.startsWith("image/") || isPdf(f));
       if (files.length === 0) return;
       e.preventDefault();
       const h = keyHandlersRef.current;
@@ -2226,7 +2348,9 @@ export function Canvas({ board }: { board: BoardInfo }) {
       { label: "Make copies…", icon: "duplicate", title: "Print more of this pack, with the same cards", onClick: () => makePackCopies(packId) },
     );
   }
-  if (selectedTypes.includes("image")) {
+  if (selectedTypes.includes("image") && notes) {
+    contextActions.push({ label: "Rotate", icon: "rotate", title: "Turn 90° right (or double-click it)", onClick: () => rotateCards(selection) });
+  } else if (selectedTypes.includes("image")) {
     contextActions.push(
       { label: "Add to hand", icon: "to_hand", onClick: () => moveSelectionTo({ kind: "hand" }) },
       { label: "Make pile", icon: "pile", onClick: makePile },
@@ -2234,7 +2358,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
       { label: "Rotate", icon: "rotate", title: "Turn 90° right (double-click a card)", onClick: () => rotateCards(selection) },
     );
   }
-  if (selectedFinish) {
+  if (selectedFinish && !notes) {
     contextActions.push({
       label: selectedFinish === "plain" ? "Plain" : FINISH_NAMES[selectedFinish],
       icon: "sparkle",
@@ -2242,7 +2366,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
       onClick: () => cycleFinish(selection),
     });
   }
-  if (selection.length > 0) {
+  if (selection.length > 0 && !notes) {
     contextActions.push({
       label: "Save to backpack",
       icon: "backpack",
@@ -2250,7 +2374,10 @@ export function Canvas({ board }: { board: BoardInfo }) {
       onClick: () => saveSelectionToBackpack(true),
     });
   }
-  if (selection.length === 1 && selectedTypes[0] === "image") {
+  if (selection.length === 1 && selectedTypes[0] === "text") {
+    contextActions.push({ label: "Edit text", icon: "text", title: "Edit the text (Enter, or double-click it)", onClick: () => editText(selection[0]) });
+  }
+  if (selection.length === 1 && selectedTypes[0] === "image" && !notes) {
     contextActions.push({ label: "Cut into cards", icon: "scissors", onClick: () => setCutTargetId(selection[0]) });
   }
 
@@ -2266,6 +2393,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
     <Toolbar
       compact={compact}
       row={narrow}
+      notes={notes}
       tool={tool}
       onToolChange={changeTool}
       onUploadClick={() => fileInputRef.current?.click()}
@@ -2284,7 +2412,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
     />
   );
 
-  const handTray = (
+  const handTray = notes ? null : (
     <HandTray
       trayRef={handTrayRef}
       compact={compact}
@@ -2326,6 +2454,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
         onDragOver={(e) => {
           // A backpack item dragged from the panel is placed where it's dropped.
           if (e.dataTransfer.types.includes(BACKPACK_MIME)) {
+            if (notes) return;
             e.preventDefault();
             e.dataTransfer.dropEffect = "copy";
             return;
@@ -2333,7 +2462,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
           if (!e.dataTransfer.types.includes("Files")) return;
           e.preventDefault();
           // Image files dropped on a pack become its cards.
-          const packId = layerAt(toWorld(e), ["pack"], []);
+          const packId = notes ? null : layerAt(toWorld(e), ["pack"], []);
           const next: DropTarget | null = packId ? { kind: "pack", id: packId } : null;
           setDropTarget((current) => (sameDrop(current, next) ? current : next));
         }}
@@ -2346,10 +2475,10 @@ export function Canvas({ board }: { board: BoardInfo }) {
           const p = toWorld(e);
           const itemId = e.dataTransfer.getData(BACKPACK_MIME);
           if (itemId) {
-            placeBackpackItem(itemId, p);
+            if (!notes) placeBackpackItem(itemId, p);
             return;
           }
-          const packId = layerAt(p, ["pack"], []);
+          const packId = notes ? null : layerAt(p, ["pack"], []);
           if (packId) addFilesToPack(packId, e.dataTransfer.files);
           else addImages(e.dataTransfer.files, p);
         }}
@@ -2470,7 +2599,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
         handTray
       )}
 
-      {backpackOpen && (
+      {backpackOpen && !notes && (
         <BackpackPanel
           panelRef={backpackRef}
           backpack={backpack}
@@ -2503,18 +2632,22 @@ export function Canvas({ board }: { board: BoardInfo }) {
         </div>
       )}
 
-      {(uploads > 0 || notice) && (
+      {(uploads > 0 || readingPdfs > 0 || notice) && (
         <div
           className={`absolute left-1/2 z-10 max-w-[calc(100%-1.5rem)] -translate-x-1/2 rounded-lg bg-zinc-900 px-4 py-2 text-sm text-white shadow-lg ${narrow ? "top-28" : "top-16"}`}
         >
-          {uploads > 0 ? `Uploading ${uploads} image${uploads > 1 ? "s" : ""}…` : notice}
+          {uploads > 0
+            ? `Uploading ${uploads} image${uploads > 1 ? "s" : ""}…`
+            : readingPdfs > 0
+              ? `Reading PDF${readingPdfs > 1 ? "s" : ""}…`
+              : notice}
         </div>
       )}
 
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
+        accept={`image/png,image/jpeg,image/gif,image/webp,image/svg+xml,${PDF_TYPE},.pdf`}
         multiple
         hidden
         onChange={(e) => {

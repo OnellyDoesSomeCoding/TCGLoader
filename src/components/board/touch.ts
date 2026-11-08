@@ -91,3 +91,42 @@ export function useDoubleTap(ref: React.RefObject<HTMLElement | null>) {
     };
   }, [ref]);
 }
+
+/**
+ * Pressing a layer captures the pointer to the board's <svg>, and while it's captured the browser
+ * sends the click and dblclick to the <svg> itself. So a mouse double-click never reached the
+ * layer's onDoubleClick (to edit text, turn a card, roll a die, open a pack…). This passes it on
+ * to whatever is under the pointer instead.
+ */
+export function useDoubleClickThroughCapture(ref: React.RefObject<SVGSVGElement | null>) {
+  useEffect(() => {
+    const svg = ref.current;
+    if (!svg) return;
+    function onDoubleClick(e: MouseEvent) {
+      // Only the browser's own, aimed at the <svg> itself. The ones sent here go straight to the layer.
+      if (!e.isTrusted || e.target !== svg) return;
+      const under = document.elementFromPoint(e.clientX, e.clientY);
+      if (!under || under === svg || !svg!.contains(under)) return;
+      e.stopPropagation();
+      under.dispatchEvent(
+        new MouseEvent("dblclick", {
+          bubbles: true,
+          cancelable: true,
+          detail: e.detail,
+          clientX: e.clientX,
+          clientY: e.clientY,
+          screenX: e.screenX,
+          screenY: e.screenY,
+          button: e.button,
+          buttons: e.buttons,
+          shiftKey: e.shiftKey,
+          ctrlKey: e.ctrlKey,
+          altKey: e.altKey,
+          metaKey: e.metaKey,
+        }),
+      );
+    }
+    svg.addEventListener("dblclick", onDoubleClick);
+    return () => svg.removeEventListener("dblclick", onDoubleClick);
+  }, [ref]);
+}

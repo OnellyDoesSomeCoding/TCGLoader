@@ -3,7 +3,7 @@
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { roomIdForBoard } from "@/lib/boards";
+import { BOARD_MODES, roomIdForBoard } from "@/lib/boards";
 import { db } from "@/lib/db";
 import { getLiveblocks } from "@/lib/liveblocks";
 import { requireUser } from "@/lib/session";
@@ -16,6 +16,8 @@ const nameSchema = z
   .min(1, "Board name can't be empty.")
   .max(80, "Board name must be at most 80 characters.");
 
+const modeSchema = z.enum(BOARD_MODES, "Pick a mode for the board.");
+
 async function requireOwnedBoard(boardId: string, userId: string) {
   const board = await db.board.findFirst({ where: { id: boardId, ownerId: userId } });
   if (!board) throw new Error("Board not found or you are not the owner.");
@@ -26,8 +28,10 @@ export async function createBoard(_state: ActionResult, formData: FormData): Pro
   const user = await requireUser();
   const parsed = nameSchema.safeParse(formData.get("name") || "Untitled board");
   if (!parsed.success) return { error: parsed.error.issues[0].message };
+  const mode = modeSchema.safeParse(formData.get("mode"));
+  if (!mode.success) return { error: mode.error.issues[0].message };
 
-  const board = await db.board.create({ data: { name: parsed.data, ownerId: user.userId } });
+  const board = await db.board.create({ data: { name: parsed.data, mode: mode.data, ownerId: user.userId } });
   redirect(`/board/${board.id}`);
 }
 

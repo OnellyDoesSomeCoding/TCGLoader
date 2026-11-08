@@ -1,9 +1,18 @@
 import "server-only";
 import { db } from "./db";
 
+/** "boardgame" boards have every tool; "notes" boards only drawing and images. */
+export type BoardMode = "boardgame" | "notes";
+export const BOARD_MODES: readonly BoardMode[] = ["boardgame", "notes"];
+
+export function toBoardMode(value: string): BoardMode {
+  return value === "notes" ? "notes" : "boardgame";
+}
+
 export type BoardSummary = {
   id: string;
   name: string;
+  mode: BoardMode;
   createdAt: Date;
   ownerName: string;
   isOwner: boolean;
@@ -12,6 +21,7 @@ export type BoardSummary = {
 export type BoardAccess = {
   id: string;
   name: string;
+  mode: BoardMode;
   isOwner: boolean;
   owner: { id: string; username: string };
   members: { id: string; username: string }[];
@@ -35,6 +45,7 @@ export async function listBoardsForUser(userId: string) {
   const summaries: BoardSummary[] = boards.map((b) => ({
     id: b.id,
     name: b.name,
+    mode: toBoardMode(b.mode),
     createdAt: b.createdAt,
     ownerName: b.owner.username,
     isOwner: b.ownerId === userId,
@@ -70,6 +81,7 @@ export async function getBoardAccess(
   return {
     id: board.id,
     name: board.name,
+    mode: toBoardMode(board.mode),
     isOwner,
     owner: board.owner,
     members: board.members.map((m) => m.user),

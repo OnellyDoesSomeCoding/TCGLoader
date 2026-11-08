@@ -57,6 +57,7 @@ export function ToolButton({
 export function Toolbar({
   compact,
   row,
+  notes,
   tool,
   onToolChange,
   onUploadClick,
@@ -75,6 +76,8 @@ export function Toolbar({
 }: {
   compact: boolean;
   row: boolean;
+  // Notes boards: just the drawing tools and image and PDF uploads.
+  notes: boolean;
   tool: Tool;
   onToolChange: (tool: Tool) => void;
   onUploadClick: () => void;
@@ -127,7 +130,9 @@ export function Toolbar({
     </>
   );
 
-  const menus = (
+  const menus = notes ? (
+    <ToolButton icon="image" label="Upload image or PDF" compact={compact} onClick={onUploadClick} />
+  ) : (
     <>
       <MenuButton
         icon="cards"
@@ -135,7 +140,7 @@ export function Toolbar({
         compact={compact}
         side={menuSide}
         items={[
-          { icon: "image", label: "Upload image", onClick: onUploadClick },
+          { icon: "image", label: "Upload image or PDF", onClick: onUploadClick },
           { icon: "sheet", label: "Upload card sheet and cut it", onClick: onSheetUploadClick },
           { icon: "load", label: "Load images into a pile", onClick: onLoadClick },
           { icon: "pile", label: "New pile", onClick: onNewPileClick },
@@ -316,7 +321,10 @@ export const COLORS = [
 
 const FILLS = ["transparent", "#ffc9c9", "#ffec99", "#b2f2bb", "#a5d8ff", "#d0bfff", "#e9ecef", ...COLORS.slice(0, 1)];
 const WIDTHS = [2, 4, 8];
-const FONT_SIZES = [16, 24, 36, 56];
+export const MIN_FONT_SIZE = 8;
+export const MAX_FONT_SIZE = 400;
+// The sizes the − and + buttons step through. Any whole size in between can be typed.
+const FONT_STEPS = [8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 96, 112, 128, 160, 200, 256, 320, 400];
 
 export type ContextAction = { label: string; icon: IconName; onClick: () => void; title?: string };
 
@@ -390,19 +398,7 @@ export function StyleBar({
       {controls.fontSize && (
         <>
           <Divider />
-          <div className="flex items-center gap-0.5" role="group" aria-label="Font size">
-            {FONT_SIZES.map((s, i) => (
-              <button
-                key={s}
-                type="button"
-                title={`Font size ${s}`}
-                onClick={() => onChange({ fontSize: s })}
-                className={`h-8 rounded-md px-2 text-xs font-semibold ${style.fontSize === s ? "bg-zinc-200" : "hover:bg-zinc-100"}`}
-              >
-                {["S", "M", "L", "XL"][i]}
-              </button>
-            ))}
-          </div>
+          <FontSizeControl value={style.fontSize} onChange={(fontSize) => onChange({ fontSize })} />
         </>
       )}
       {selectionActions && (
@@ -458,6 +454,81 @@ export function StyleBar({
 
 function Divider() {
   return <div className="h-6 w-px shrink-0 bg-zinc-200" />;
+}
+
+function clampFontSize(size: number) {
+  return Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(size)));
+}
+
+/**
+ * A font size field with − and + buttons. The buttons step through common sizes; a size typed
+ * into the field is applied on Enter or when the field loses focus, and Escape puts it back.
+ */
+function FontSizeControl({ value, onChange }: { value: number; onChange: (size: number) => void }) {
+  // What is being typed, or null while the field just shows `value`.
+  const [draft, setDraft] = useState<string | null>(null);
+  const smaller = FONT_STEPS.findLast((s) => s < value);
+  const larger = FONT_STEPS.find((s) => s > value);
+
+  function commit() {
+    if (draft === null) return;
+    const size = Number(draft);
+    setDraft(null);
+    if (draft.trim() !== "" && Number.isFinite(size) && clampFontSize(size) !== value) onChange(clampFontSize(size));
+  }
+
+  const stepButton = "grid size-8 place-items-center rounded-md text-zinc-700 hover:bg-zinc-100 disabled:opacity-40 disabled:hover:bg-transparent";
+  return (
+    <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label="Font size">
+      <button
+        type="button"
+        title="Smaller text"
+        aria-label="Smaller text"
+        disabled={smaller === undefined}
+        onClick={() => smaller !== undefined && onChange(smaller)}
+        className={stepButton}
+      >
+        <Icon name="minus" className="size-4" />
+      </button>
+      <input
+        type="text"
+        inputMode="numeric"
+        aria-label="Font size"
+        title="Font size"
+        value={draft ?? String(value)}
+        onFocus={(e) => {
+          setDraft(String(value));
+          e.currentTarget.select();
+        }}
+        onChange={(e) => setDraft(e.currentTarget.value.replace(/[^0-9]/g, ""))}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+          else if (e.key === "Escape") {
+            setDraft(null);
+            // Blurring now commits nothing, since the draft is gone.
+            e.currentTarget.blur();
+          } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+            e.preventDefault();
+            const next = clampFontSize(Number(draft || value) +(e.key === "ArrowUp" ? 1 : -1));
+            setDraft(String(next));
+            onChange(next);
+          }
+        }}
+        className="h-8 w-11 rounded-md border border-zinc-200 bg-white text-center text-sm tabular-nums outline-none focus:border-zinc-400"
+      />
+      <button
+        type="button"
+        title="Larger text"
+        aria-label="Larger text"
+        disabled={larger === undefined}
+        onClick={() => larger !== undefined && onChange(larger)}
+        className={stepButton}
+      >
+        <Icon name="plus" className="size-4" />
+      </button>
+    </div>
+  );
 }
 
 function SmallButton({

@@ -20,6 +20,8 @@ model User {
 model Board {
   id        String        @id @default(cuid())
   name      String
+  // "boardgame" has every tool; "notes" only drawing and images (and PDFs).
+  mode      String        @default("boardgame")
   ownerId   String
   owner     User          @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   members   BoardMember[]

@@ -45,9 +45,13 @@ export function BoardCard({ board }: { board: BoardSummary }) {
     >
       <Link
         href={`/board/${board.id}`}
-        className="flex-1 bg-[radial-gradient(#d4d4d8_1px,transparent_1px)] [background-size:14px_14px]"
+        className="relative flex-1 bg-[radial-gradient(#d4d4d8_1px,transparent_1px)] [background-size:14px_14px]"
         aria-label={`Open ${board.name}`}
-      />
+      >
+        <span className="absolute left-3 top-3 rounded-md border border-zinc-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-zinc-600">
+          {board.mode === "notes" ? "Notes" : "Board game"}
+        </span>
+      </Link>
       <div className="border-t border-zinc-100 px-4 py-3">
         {editing ? (
           <form onSubmit={submitRename} className="flex flex-col gap-1">
