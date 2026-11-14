@@ -2,22 +2,22 @@
 
 import { shallow, useOthersMapped, useStorage } from "@liveblocks/react/suspense";
 import { memo } from "react";
-import { smoothPath } from "./geometry";
+import { frameBox, frameOf, isStroke, normalizeAngle, rotatePoint, smoothPath, type Frame } from "./geometry";
 import { COARSE_QUERY, useMediaQuery } from "./touch";
 import type { Handle, XYWH } from "./types";
 
 const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 
-const HANDLE_CURSORS: Record<Handle, string> = {
-  nw: "nwse-resize",
-  se: "nwse-resize",
-  ne: "nesw-resize",
-  sw: "nesw-resize",
-  n: "ns-resize",
-  s: "ns-resize",
-  e: "ew-resize",
-  w: "ew-resize",
-};
+// Which way each handle points, in degrees clockwise from east.
+const HANDLE_ANGLES: Record<Handle, number> = { e: 0, se: 45, s: 90, sw: 135, w: 180, nw: 225, n: 270, ne: 315 };
+const RESIZE_CURSORS = ["ew-resize", "nwse-resize", "ns-resize", "nesw-resize"];
+// How far the turn handle sits from the box, in screen pixels.
+const ROTATE_HANDLE_GAP = 26;
+
+/** The resize cursor for a handle on a box turned `rotation` degrees. Half turns of the board don't change it. */
+function handleCursor(h: Handle, rotation: number) {
+  return RESIZE_CURSORS[Math.round(normalizeAngle(HANDLE_ANGLES[h] + rotation) / 45) % 4];
+}
 
 function handlePosition(b: XYWH, h: Handle) {
   const x = h.includes("w") ? b.x : h.includes("e") ? b.x + b.width : b.x + b.width / 2;
@@ -25,54 +25,127 @@ function handlePosition(b: XYWH, h: Handle) {
   return { x, y };
 }
 
+/**
+ * The selection's box, turned with it, with resize handles and a turn handle. The turn handle sits
+ * past the box's top edge, or past its bottom when the board is turned for Player 2, so it starts
+ * out at the top of their screen too. `angle` is shown beside it while turning.
+ */
 export function SelectionBox({
-  bounds,
+  frame,
   zoom,
+  flipped,
   showHandles,
+  locked,
+  angle,
   onHandlePointerDown,
+  onRotatePointerDown,
 }: {
-  bounds: XYWH;
+  frame: Frame;
   zoom: number;
+  flipped: boolean;
   showHandles: boolean;
+  // A locked selection gets a lock badge on its corner instead of handles.
+  locked: boolean;
+  angle: number | null;
   onHandlePointerDown: (e: React.PointerEvent, handle: Handle) => void;
+  onRotatePointerDown: (e: React.PointerEvent) => void;
 }) {
   const size = 9 / zoom;
   // Fingers get a bigger, invisible target around each handle.
   const coarse = useMediaQuery(COARSE_QUERY);
   const hitSize = 32 / zoom;
+  const box = frameBox(frame);
+  const edgeY = flipped ? box.y + box.height : box.y;
+  const knob = { x: frame.cx, y: edgeY + ((flipped ? 1 : -1) * ROTATE_HANDLE_GAP) / zoom };
+  const knobOnBoard = rotatePoint(knob.x, knob.y, frame.cx, frame.cy, frame.rotation);
+  const stroke = 1.5 / zoom;
+  // The corner that's top right on screen, whichever way the board is turned.
+  const badgeCorner = flipped ? { x: box.x, y: box.y + box.height } : { x: box.x + box.width, y: box.y };
+  const badge = rotatePoint(badgeCorner.x, badgeCorner.y, frame.cx, frame.cy, frame.rotation);
+  const handles = showHandles && !locked;
   return (
     <g>
-      <rect
-        x={bounds.x}
-        y={bounds.y}
-        width={bounds.width}
-        height={bounds.height}
-        fill="none"
-        stroke="#4f46e5"
-        strokeWidth={1.5 / zoom}
-        pointerEvents="none"
-      />
-      {showHandles &&
-        HANDLES.map((h) => {
-          const p = handlePosition(bounds, h);
-          return (
-            <g key={h} style={{ cursor: HANDLE_CURSORS[h] }} onPointerDown={(e) => onHandlePointerDown(e, h)}>
-              {coarse && (
-                <rect x={p.x - hitSize / 2} y={p.y - hitSize / 2} width={hitSize} height={hitSize} fill="transparent" />
-              )}
-              <rect
-                x={p.x - size / 2}
-                y={p.y - size / 2}
-                width={size}
-                height={size}
-                rx={2 / zoom}
-                fill="white"
-                stroke="#4f46e5"
-                strokeWidth={1.5 / zoom}
-              />
-            </g>
-          );
-        })}
+      <g transform={frame.rotation ? `rotate(${frame.rotation} ${frame.cx} ${frame.cy})` : undefined}>
+        <rect
+          x={box.x}
+          y={box.y}
+          width={box.width}
+          height={box.height}
+          fill="none"
+          stroke="#4f46e5"
+          strokeWidth={stroke}
+          pointerEvents="none"
+        />
+        {handles && (
+          <g style={{ cursor: angle === null ? "grab" : "grabbing" }} onPointerDown={onRotatePointerDown}>
+            <title>Drag to turn (Shift: 15° steps)</title>
+            <line x1={knob.x} y1={edgeY} x2={knob.x} y2={knob.y} stroke="#4f46e5" strokeWidth={stroke} pointerEvents="none" />
+            <circle cx={knob.x} cy={knob.y} r={(coarse ? 16 : 9) / zoom} fill="transparent" />
+            <circle cx={knob.x} cy={knob.y} r={5.5 / zoom} fill="white" stroke="#4f46e5" strokeWidth={stroke} />
+          </g>
+        )}
+        {handles &&
+          HANDLES.map((h) => {
+            const p = handlePosition(box, h);
+            return (
+              <g
+                key={h}
+                style={{ cursor: handleCursor(h, frame.rotation) }}
+                onPointerDown={(e) => onHandlePointerDown(e, h)}
+              >
+                {coarse && (
+                  <rect x={p.x - hitSize / 2} y={p.y - hitSize / 2} width={hitSize} height={hitSize} fill="transparent" />
+                )}
+                <rect
+                  x={p.x - size / 2}
+                  y={p.y - size / 2}
+                  width={size}
+                  height={size}
+                  rx={2 / zoom}
+                  fill="white"
+                  stroke="#4f46e5"
+                  strokeWidth={stroke}
+                />
+              </g>
+            );
+          })}
+      </g>
+      {locked && (
+        <g
+          transform={`translate(${badge.x} ${badge.y})${flipped ? " rotate(180)" : ""} scale(${1 / zoom})`}
+          pointerEvents="none"
+        >
+          <circle r={12} fill="#27272a" />
+          <path
+            d="M-5 -1h10v7h-10zM-3.2 -1v-2.6a3.2 3.2 0 0 1 6.4 0v2.6"
+            fill="none"
+            stroke="white"
+            strokeWidth={1.6}
+            strokeLinejoin="round"
+          />
+        </g>
+      )}
+      {angle !== null && (
+        // Screen-sized and upright, beside the turn handle.
+        <g
+          transform={`translate(${knobOnBoard.x} ${knobOnBoard.y})${flipped ? " rotate(180)" : ""} scale(${1 / zoom})`}
+          pointerEvents="none"
+        >
+          <rect x={14} y={-11} width={44} height={22} rx={6} fill="#27272a" />
+          <text
+            x={36}
+            y={0}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill="white"
+            fontSize={12}
+            fontWeight={600}
+            fontFamily="var(--font-geist-sans)"
+          >
+            {`${Math.round(normalizeAngle(angle)) % 360}°`}
+          </text>
+        </g>
+      )}
     </g>
   );
 }
@@ -95,18 +168,21 @@ export function OthersSelections({ zoom }: { zoom: number }) {
 }
 
 const LayerOutline = memo(function LayerOutline({ id, color, zoom }: { id: string; color: string; zoom: number }) {
-  const bounds = useStorage((root) => {
+  const frame = useStorage((root) => {
     const l = root.layers[id];
-    return l ? { x: l.x, y: l.y, width: l.width, height: l.height } : null;
+    if (!l) return null;
+    return isStroke(l) ? { ...frameOf(l), rotation: 0 } : frameOf(l);
   }, shallow);
-  if (!bounds) return null;
+  if (!frame) return null;
   const pad = 3 / zoom;
+  const box = frameBox(frame);
   return (
     <rect
-      x={bounds.x - pad}
-      y={bounds.y - pad}
-      width={bounds.width + pad * 2}
-      height={bounds.height + pad * 2}
+      x={box.x - pad}
+      y={box.y - pad}
+      width={box.width + pad * 2}
+      height={box.height + pad * 2}
+      transform={frame.rotation ? `rotate(${frame.rotation} ${frame.cx} ${frame.cy})` : undefined}
       fill="none"
       stroke={color}
       strokeWidth={2 / zoom}

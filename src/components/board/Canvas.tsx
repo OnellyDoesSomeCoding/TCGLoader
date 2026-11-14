@@ -50,13 +50,25 @@ import { CutDialog, type CutOptions } from "./CutDialog";
 import { DIE_SIDES, MAX_CHIP_LABEL, TIMER_LENGTHS, formatLength, newPiece, rollDie, type PieceKind } from "./GamePieces";
 import {
   flipCamera,
+  footprintOf,
+  frameBox,
+  frameOf,
+  isStroke,
+  layerBounds,
+  layerContains,
   normalizePoints,
   rectFromPoints,
   rectsIntersect,
   resizeLayer,
   resizeTransform,
+  resizeUpright,
+  rotateLayer,
+  rotatePoint,
   screenToWorld,
-  boundsOf,
+  selectionFrame as frameAround,
+  strokeHit,
+  uprightBox,
+  type Frame,
 } from "./geometry";
 import { HandTray } from "./HandTray";
 import { Icon } from "./Icon";
@@ -97,6 +109,7 @@ import type {
   Point,
   Style,
   Tool,
+  Turning,
   XYWH,
 } from "./types";
 
@@ -138,7 +151,16 @@ const TOOL_SHORTCUTS: Record<string, Tool> = {
   o: "ellipse",
   l: "line",
   a: "arrow",
+  e: "eraser",
 };
+
+// The eraser takes out strokes within this many screen pixels of where it goes.
+const ERASER_RADIUS = 8;
+const ERASER_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><circle cx="10" cy="10" r="${ERASER_RADIUS}" fill="white" fill-opacity=".7" stroke="#27272a" stroke-width="1.5"/></svg>`,
+)}") 10 10, crosshair`;
+// Holding Shift while turning snaps to steps this big, in degrees.
+const ROTATE_SNAP = 15;
 
 // What the pointer is doing right now. Kept in a ref so rapid pointer events
 // always see the latest value.
@@ -160,14 +182,20 @@ type Gesture =
       drops: { cards: boolean; piles: boolean };
       drop: DropTarget | null;
       deselectOnTap?: { id: string; origin: Point };
+      // A selection with a locked layer stays put; the press only selects.
+      locked?: boolean;
     }
   // Two fingers on the board zoom and pan around the point between them, until every finger is lifted.
   | { mode: "pinching"; startMid: Point; startDistance: number; startCamera: Camera }
   // Pressed on a pile: a drag pulls its top card off, a click selects the pile.
   | { mode: "pilePress"; pileId: string; origin: Point; shift: boolean }
-  | { mode: "resizing"; handle: Handle; bounds: XYWH; layers: Record<string, Layer>; keepAspect: boolean }
+  | { mode: "resizing"; handle: Handle; frame: Frame; layers: Record<string, Layer>; keepAspect: boolean }
+  // Turning the selection about its frame's center. `startAngle`: the pointer's angle from the center when it began.
+  | { mode: "rotating"; frame: Frame; startAngle: number; layers: Record<string, Layer> }
   | { mode: "inserting"; id: string; tool: InsertTool; origin: Point }
-  | { mode: "drawing"; points: number[][] };
+  | { mode: "drawing"; points: number[][] }
+  // All the strokes one drag of the eraser takes out are one undo step.
+  | { mode: "erasing"; last: Point };
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 
@@ -301,7 +329,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
   const [browsePileId, setBrowsePileId] = useState<string | null>(null);
   const [editPackId, setEditPackId] = useState<string | null>(null);
   // Packs being torn open right now, and the cards flying out of them, by card layer id.
-  const [rips, setRips] = useState<{ key: string; pack: PackLayer }[]>([]);
+  const [rips, setRips] = useState<{ key: string; pack: PackLayer & Turning }[]>([]);
   const [pops, setPops] = useState<ReadonlyMap<string, Pop>>(() => new Map());
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
   const [handDrag, setHandDrag] = useState<{
@@ -352,13 +380,21 @@ export function Canvas({ board }: { board: BoardInfo }) {
 
   // ---- Derived selection info -------------------------------------------
 
-  const selectionBounds = useStorage(
+  const storedFrame = useStorage(
     useCallback(
       (root) =>
-        boundsOf(selection.map((id) => root.layers[id]).filter((l) => l !== undefined)),
+        frameAround(selection.map((id) => root.layers[id]).filter((l) => l !== undefined)),
       [selection],
     ),
     shallow,
+  );
+  // While turning, the box turns as one, even when it's around several layers.
+  const [turningFrame, setTurningFrame] = useState<Frame | null>(null);
+  const selectionFrame = turningFrame ?? storedFrame;
+
+  // With a locked layer selected, nothing about the selection can change until it's unlocked.
+  const selectionLocked = useStorage(
+    useCallback((root) => selection.some((id) => root.layers[id]?.locked), [selection]),
   );
 
   const selectedTypes = useStorage(
@@ -469,20 +505,60 @@ export function Canvas({ board }: { board: BoardInfo }) {
   }, []);
 
   const resizeSelection = useMutation(
-    ({ storage }, initial: Record<string, Layer>, bounds: XYWH, t: ReturnType<typeof resizeTransform>) => {
+    ({ storage }, initial: Record<string, Layer>, frame: Frame, t: ReturnType<typeof resizeTransform>) => {
       for (const [id, layer] of Object.entries(initial)) {
-        storage.get("layers").get(id)?.update(resizeLayer(layer, bounds, t));
+        storage.get("layers").get(id)?.update(resizeLayer(layer, frame, t));
       }
     },
     [],
   );
 
+  /** Turns layers `degrees` clockwise about `center`, from their state when the turn started. */
+  const rotateSelection = useMutation(
+    ({ storage }, initial: Record<string, Layer>, center: Point, degrees: number) => {
+      for (const [id, layer] of Object.entries(initial)) {
+        storage.get("layers").get(id)?.update(rotateLayer(layer, center, degrees));
+      }
+    },
+    [],
+  );
+
+  /** Removes the strokes (paths, lines and arrows) within `radius` of the eraser's move from `a` to `b`. */
+  const eraseAlong = useMutation(({ storage, self, setMyPresence }, a: Point, b: Point, radius: number) => {
+    const layers = storage.get("layers");
+    const erased: string[] = [];
+    for (const id of storage.get("layerIds").toJSON()) {
+      const l = layers.get(id);
+      if (!l || l.get("locked") || !isStroke({ type: l.get("type") })) continue;
+      const layer = l.toJSON();
+      if (isStroke(layer) && strokeHit(layer, a, b, radius)) erased.push(id);
+    }
+    if (erased.length === 0) return;
+    for (const id of erased) removeLayer(storage, id);
+    const selection = self.presence.selection;
+    if (selection.some((id) => erased.includes(id))) {
+      setMyPresence({ selection: selection.filter((id) => !erased.includes(id)) });
+    }
+  }, []);
+
+  /** Gives a text box new text, or a new upright height (its top edge stays put, even when it's turned). */
+  const updateText = useMutation(({ storage }, id: string, patch: { text?: string; height?: number }) => {
+    const l = storage.get("layers").get(id);
+    const layer = l?.toJSON();
+    if (!l || layer?.type !== "text") return;
+    l.update({
+      ...(patch.text !== undefined ? { text: patch.text } : {}),
+      ...(patch.height !== undefined ? resizeUpright(layer, uprightBox(layer).width, patch.height) : {}),
+    });
+  }, []);
+
+  /** Selects what the selection box touches. Locked layers are left out: click one to select it. */
   const selectInRect = useMutation(({ storage, setMyPresence }, rect: XYWH, additive: readonly string[]) => {
     const ids = [...additive];
     const order = storage.get("layerIds").toJSON();
     for (const id of order) {
       const l = storage.get("layers").get(id);
-      if (l && !ids.includes(id) && rectsIntersect(rect, l.toJSON())) ids.push(id);
+      if (l && !l.get("locked") && !ids.includes(id) && rectsIntersect(rect, layerBounds(l.toJSON()))) ids.push(id);
     }
     setMyPresence({ selection: withGroups(storage.get("layers"), order, ids) });
   }, []);
@@ -504,9 +580,27 @@ export function Canvas({ board }: { board: BoardInfo }) {
     for (const id of self.presence.selection) storage.get("layers").get(id)?.delete("groupId");
   }, []);
 
+  /** Selects everything that isn't locked. */
   const selectAll = useMutation(({ storage, setMyPresence }) => {
-    setMyPresence({ selection: [...storage.get("layerIds").toJSON()] }, { addToHistory: true });
+    const layers = storage.get("layers");
+    const ids = storage.get("layerIds").toJSON().filter((id) => !layers.get(id)?.get("locked"));
+    setMyPresence({ selection: ids }, { addToHistory: true });
   }, []);
+
+  /** Locks or unlocks the selected layers. */
+  const setSelectionLocked = useMutation(({ storage, self }, locked: boolean) => {
+    for (const id of self.presence.selection) {
+      const l = storage.get("layers").get(id);
+      if (locked) l?.update({ locked: true });
+      else l?.delete("locked");
+    }
+  }, []);
+
+  /** True when any of `ids` is locked. */
+  const anyLocked = useMutation(
+    ({ storage }, ids: readonly string[]) => ids.some((id) => storage.get("layers").get(id)?.get("locked")),
+    [],
+  );
 
   const bringToFront = useMutation(({ storage, self }) => {
     const order = storage.get("layerIds");
@@ -572,9 +666,9 @@ export function Canvas({ board }: { board: BoardInfo }) {
         if (layer.type === "text" && layer.fontSize !== patch.fontSize) {
           // Scale the box with the text, so it still fits and wraps at the same words.
           const scale = patch.fontSize / layer.fontSize;
+          const box = uprightBox(layer);
           update.fontSize = patch.fontSize;
-          update.width = layer.width * scale;
-          update.height = layer.height * scale;
+          Object.assign(update, resizeUpright(layer, box.width * scale, box.height * scale));
         }
       }
       l.update(update as Partial<Layer>);
@@ -604,7 +698,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
 
   const currentSelection = useMutation(({ self }) => self.presence.selection, []);
 
-  /** Topmost layer of one of `types` under a board point, skipping `exclude`. */
+  /** Topmost layer of one of `types` under a board point, skipping `exclude` and locked layers. */
   const layerAt = useMutation(
     ({ storage }, p: Point, types: readonly LayerType[], exclude: readonly string[]) => {
       const order = storage.get("layerIds").toJSON();
@@ -612,7 +706,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
         const id = order[i];
         if (exclude.includes(id)) continue;
         const l = storage.get("layers").get(id)?.toJSON();
-        if (l && types.includes(l.type) && p.x >= l.x && p.x <= l.x + l.width && p.y >= l.y && p.y <= l.y + l.height) {
+        if (l && !l.locked && types.includes(l.type) && layerContains(l, p)) {
           return id;
         }
       }
@@ -676,14 +770,8 @@ export function Canvas({ board }: { board: BoardInfo }) {
       const l = storage.get("layers").get(id);
       const layer = l?.toJSON();
       if (layer?.type !== "image") continue;
-      // The footprint turns too: swap width and height, keeping the center in place.
-      l!.update({
-        rotation: ((layer.rotation ?? 0) + 90) % 360,
-        x: layer.x + (layer.width - layer.height) / 2,
-        y: layer.y + (layer.height - layer.width) / 2,
-        width: layer.height,
-        height: layer.width,
-      });
+      const frame = frameOf(layer);
+      l!.update(footprintOf({ ...frame, rotation: frame.rotation + 90 }));
     }
   }, []);
 
@@ -1237,7 +1325,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
 
   function renameLayer(id: string) {
     const current = namedLayer(id);
-    if (current === null) return;
+    if (current === null || anyLocked([id])) return;
     const counter = current.type === "counter";
     const name = window.prompt(counter ? "Counter name" : "Pile name", current.name)?.trim();
     // Counter names must fit on the counter.
@@ -1266,7 +1354,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
   /** Asks for an amount: "+3" or "-3" adds or subtracts, a plain number sets the counter. */
   function editCounter(id: string) {
     const current = counterValue(id);
-    if (current === null) return;
+    if (current === null || anyLocked([id])) return;
     const answer = window.prompt(`Now ${current}. Type +3 or -3 to add or subtract, or a number to set it.`, "")?.trim();
     if (!answer) return;
     // Accepts the typographic minus (−) as well as "-".
@@ -1281,6 +1369,8 @@ export function Canvas({ board }: { board: BoardInfo }) {
 
   /** The − and + buttons on a counter. Shift steps by 5. */
   function onCounterStep(e: React.PointerEvent, id: string, delta: number) {
+    // A locked counter's buttons just select it.
+    if (anyLocked([id])) return onLayerPointerDown(e, id);
     // Other tools treat the press as being on the canvas.
     if (tool !== "select" || e.button !== 0 || spaceHeld || editingId) return;
     e.stopPropagation();
@@ -1291,6 +1381,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
   function flipAtCursor() {
     const p = cursorRef.current;
     const id = p ? layerAt(p, ["image", "pile", "coin"], []) : null;
+    if (!id && anyLocked(selection)) return;
     const ids = id ? [id] : selection;
     flipLayers(ids);
     tossCoins(ids);
@@ -1313,7 +1404,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
   }
 
   function onPieceDoubleClick(id: string) {
-    if (tool !== "select") return;
+    if (tool !== "select" || anyLocked([id])) return;
     switch (layerTypeOf(id)) {
       case "die":
         roll([id]);
@@ -1471,7 +1562,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
   }
 
   function deleteSelection() {
-    if (selection.length === 0) return;
+    if (selection.length === 0 || anyLocked(selection)) return;
     const cards = cardsInSelection();
     if (cards > 0 && !window.confirm(`Delete the selection and the ${cards} card${cards === 1 ? "" : "s"} in its piles and packs?`)) {
       return;
@@ -1481,7 +1572,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
 
   function applyStyle(patch: Partial<Style>) {
     setStyle((s) => ({ ...s, ...patch }));
-    if (selection.length > 0) styleSelection(patch);
+    if (selection.length > 0 && !selectionLocked) styleSelection(patch);
   }
 
   function changeTool(next: Tool) {
@@ -1675,6 +1766,11 @@ export function Canvas({ board }: { board: BoardInfo }) {
         break;
       case "resizing":
       case "pilePress":
+      case "erasing":
+        history.resume();
+        break;
+      case "rotating":
+        setTurningFrame(null);
         history.resume();
         break;
       case "inserting":
@@ -1736,6 +1832,11 @@ export function Canvas({ board }: { board: BoardInfo }) {
         gesture.current = { mode: "drawing", points: [[p.x, p.y]] };
         updateMyPresence({ pencilDraft: [[p.x, p.y]], pencilColor: style.color, pencilWidth: style.strokeWidth });
         break;
+      case "eraser":
+        history.pause();
+        gesture.current = { mode: "erasing", last: p };
+        eraseAlong(p, p, ERASER_RADIUS / camera.zoom);
+        break;
       case "text":
         // Otherwise the mousedown that follows moves focus to the page, which blurs the new text
         // box straight away, and an empty text box is removed when it loses focus.
@@ -1775,10 +1876,13 @@ export function Canvas({ board }: { board: BoardInfo }) {
       drops: selectionDrops(),
       drop: null,
       deselectOnTap: deselectOnTap ? { id, origin: p } : undefined,
+      locked: anyLocked(next),
     };
   }
 
   function onPileBodyPointerDown(e: React.PointerEvent, id: string) {
+    // A locked pile keeps its cards: pressing it only selects it.
+    if (anyLocked([id])) return onLayerPointerDown(e, id);
     if (tool !== "select" || e.button !== 0 || spaceHeld || editingId) return;
     e.stopPropagation();
     capture(e);
@@ -1834,7 +1938,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
   }
 
   function onHandlePointerDown(e: React.PointerEvent, handle: Handle) {
-    if (e.button !== 0 || !selectionBounds) return;
+    if (e.button !== 0 || !selectionFrame) return;
     e.stopPropagation();
     capture(e);
     const layers = snapshotSelection();
@@ -1842,10 +1946,25 @@ export function Canvas({ board }: { board: BoardInfo }) {
     gesture.current = {
       mode: "resizing",
       handle,
-      bounds: selectionBounds,
+      frame: selectionFrame,
       layers,
       keepAspect: Object.values(layers).some((l) => KEEP_ASPECT_TYPES.includes(l.type)),
     };
+  }
+
+  /** The pointer's angle from a frame's center, in degrees clockwise from east. */
+  function angleFrom(frame: Frame, p: Point) {
+    return (Math.atan2(p.y - frame.cy, p.x - frame.cx) * 180) / Math.PI;
+  }
+
+  function onRotatePointerDown(e: React.PointerEvent) {
+    if (e.button !== 0 || !selectionFrame) return;
+    e.stopPropagation();
+    capture(e);
+    const layers = snapshotSelection();
+    history.pause();
+    gesture.current = { mode: "rotating", frame: selectionFrame, startAngle: angleFrom(selectionFrame, toWorld(e)), layers };
+    setTurningFrame(selectionFrame);
   }
 
   function onPointerMove(e: React.PointerEvent) {
@@ -1887,6 +2006,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
         break;
       }
       case "translating":
+        if (g.locked) break;
         translateSelection(p.x - g.last.x, p.y - g.last.y);
         g.last = p;
         if (g.backpack || g.drops.cards || g.drops.piles) {
@@ -1927,8 +2047,23 @@ export function Canvas({ board }: { board: BoardInfo }) {
           }
         }
         break;
-      case "resizing":
-        resizeSelection(g.layers, g.bounds, resizeTransform(g.bounds, g.handle, p, g.keepAspect || e.shiftKey));
+      case "resizing": {
+        // Handles work in the frame's own turned coordinates.
+        const local = rotatePoint(p.x, p.y, g.frame.cx, g.frame.cy, -g.frame.rotation);
+        const t = resizeTransform(frameBox(g.frame), g.handle, local, g.keepAspect || e.shiftKey);
+        resizeSelection(g.layers, g.frame, t);
+        break;
+      }
+      case "rotating": {
+        let rotation = g.frame.rotation + angleFrom(g.frame, p) - g.startAngle;
+        if (e.shiftKey) rotation = Math.round(rotation / ROTATE_SNAP) * ROTATE_SNAP;
+        rotateSelection(g.layers, { x: g.frame.cx, y: g.frame.cy }, rotation - g.frame.rotation);
+        setTurningFrame({ ...g.frame, rotation });
+        break;
+      }
+      case "erasing":
+        eraseAlong(g.last, p, ERASER_RADIUS / camera.zoom);
+        g.last = p;
         break;
       case "inserting":
         updateLayer(g.id, insertGeometry(g.tool, g.origin, p, e.shiftKey));
@@ -1996,6 +2131,11 @@ export function Canvas({ board }: { board: BoardInfo }) {
         history.resume();
         break;
       case "resizing":
+      case "erasing":
+        history.resume();
+        break;
+      case "rotating":
+        setTurningFrame(null);
         history.resume();
         break;
       case "pilePress": {
@@ -2030,30 +2170,30 @@ export function Canvas({ board }: { board: BoardInfo }) {
   }
 
   function onLayerDoubleClick(id: string) {
-    if (tool === "select") editText(id);
+    if (tool === "select" && !anyLocked([id])) editText(id);
   }
 
   /** Enter with one text box selected edits it. Returns whether it did. */
   function editSelectedText() {
-    if (editingId || selection.length !== 1 || selectedTypes[0] !== "text") return false;
+    if (editingId || selection.length !== 1 || selectedTypes[0] !== "text" || selectionLocked) return false;
     editText(selection[0]);
     return true;
   }
 
   function onTextChange(id: string, text: string, height: number) {
-    updateLayer(id, { text, height });
+    updateText(id, { text, height });
   }
 
   function onTextEditEnd(id: string, height: number | null) {
     // Fit the box to the text as it's shown, with headings, lists and so on, rather than as typed.
-    if (height !== null && height > 0) updateLayer(id, { height: Math.ceil(height) });
+    if (height !== null && height > 0) updateText(id, { height: Math.ceil(height) });
     finishText(id);
     history.resume();
     setEditingId(null);
   }
 
   function onTextToggleTask(id: string, offset: number) {
-    if (tool === "select" && !editingId) toggleTextTask(id, offset);
+    if (tool === "select" && !editingId && !anyLocked([id])) toggleTextTask(id, offset);
   }
 
   // LayerView is memoized, so give it stable callbacks that call the latest handlers.
@@ -2064,7 +2204,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
     onCounterStep,
     onCounterEdit: editCounter,
     onCardRotate: (id: string) => {
-      if (tool === "select") rotateCards([id]);
+      if (tool === "select" && !anyLocked([id])) rotateCards([id]);
     },
     onPieceDoubleClick,
     onLayerDoubleClick,
@@ -2153,6 +2293,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
     viewportCenter,
     notes,
     editSelectedText,
+    selectionLocked,
   });
   useLayoutEffect(() => {
     keyHandlersRef.current = {
@@ -2169,6 +2310,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
     viewportCenter,
     notes,
     editSelectedText,
+    selectionLocked,
   };
   });
 
@@ -2194,9 +2336,10 @@ export function Canvas({ board }: { board: BoardInfo }) {
         h.selectAll();
       } else if (mod && key === "d") {
         e.preventDefault();
-        h.duplicateSelection();
+        if (!h.selectionLocked) h.duplicateSelection();
       } else if (mod && key === "g") {
         e.preventDefault();
+        if (h.selectionLocked) return;
         if (e.shiftKey) h.ungroupSelection();
         else h.groupSelection();
       } else if (e.key === "Delete" || e.key === "Backspace") {
@@ -2385,6 +2528,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
   if (panning) cursor = "grabbing";
   else if (spaceHeld || tool === "hand") cursor = "grab";
   else if (tool === "text") cursor = "text";
+  else if (tool === "eraser") cursor = ERASER_CURSOR;
   else if (tool !== "select") cursor = "crosshair";
 
   const gridSize = 24 * camera.zoom;
@@ -2497,23 +2641,29 @@ export function Canvas({ board }: { board: BoardInfo }) {
               {...stableHandlers}
             />
           ))}
-          {rips.map(({ key, pack }) =>
-            // Upright for Player 2, like the pack was.
-            camera.flipped ? (
-              <g key={key} transform={`rotate(180 ${pack.x + pack.width / 2} ${pack.y + pack.height / 2})`}>
-                <PackRip pack={pack} />
+          {rips.map(({ key, pack }) => {
+            // Turned like the pack was, and upright for Player 2.
+            const turn = (pack.rotation ?? 0) + (camera.flipped ? 180 : 0);
+            const upright = { ...pack, ...uprightBox(pack) };
+            return turn % 360 ? (
+              <g key={key} transform={`rotate(${turn} ${pack.x + pack.width / 2} ${pack.y + pack.height / 2})`}>
+                <PackRip pack={upright} />
               </g>
             ) : (
-              <PackRip key={key} pack={pack} />
-            ),
-          )}
+              <PackRip key={key} pack={upright} />
+            );
+          })}
           <OthersSelections zoom={camera.zoom} />
-          {selectionBounds && !editingId && (
+          {selectionFrame && !editingId && (
             <SelectionBox
-              bounds={selectionBounds}
+              frame={selectionFrame}
               zoom={camera.zoom}
+              flipped={camera.flipped}
               showHandles={tool === "select"}
+              locked={selectionLocked}
+              angle={turningFrame?.rotation ?? null}
               onHandlePointerDown={onHandlePointerDown}
+              onRotatePointerDown={onRotatePointerDown}
             />
           )}
           {marquee && (
@@ -2551,12 +2701,14 @@ export function Canvas({ board }: { board: BoardInfo }) {
                 onSendToBack: sendToBack,
                 onDuplicate: duplicateSelection,
                 onDelete: deleteSelection,
+                onLock: () => setSelectionLocked(true),
                 onGroup: canGroup ? groupSelection : undefined,
                 onUngroup: canUngroup ? ungroupSelection : undefined,
               }
             : undefined
         }
         contextActions={contextActions}
+        onUnlock={selectionLocked ? () => setSelectionLocked(false) : undefined}
       />
 
       {/* Phones zoom with two fingers instead. */}

@@ -3,10 +3,9 @@
 import { useStorage } from "@liveblocks/react/suspense";
 import { memo, useEffect, useRef } from "react";
 import { CardBack, CardFaceImage, PileView } from "./CardArt";
-import { isSideways } from "./cards";
 import { CounterView } from "./CounterView";
 import { ChipView, CoinView, DieView, PawnView, TimerView } from "./GamePieces";
-import { arrowHeadPath, smoothPath } from "./geometry";
+import { arrowHeadPath, isStroke, smoothPath, uprightBox } from "./geometry";
 import { MarkdownText } from "./MarkdownText";
 import { PackView } from "./PackArt";
 import type { Layer, LayerType, Point } from "./types";
@@ -47,7 +46,12 @@ export const LayerView = memo(function LayerView({ flipped, pop, ...props }: Lay
 
   const cx = layer.x + layer.width / 2;
   const cy = layer.y + layer.height / 2;
-  let content = <LayerContent layer={layer} {...props} />;
+  // Turned layers are drawn upright in their own box, then turned about its center. Strokes' points
+  // are already turned.
+  const rotation = isStroke(layer) ? 0 : (layer.rotation ?? 0);
+  const drawn = rotation ? ({ ...layer, ...uprightBox(layer) } as Readonly<Layer>) : layer;
+  let content = <LayerContent layer={drawn} {...props} />;
+  if (rotation) content = <g transform={`rotate(${rotation} ${cx} ${cy})`}>{content}</g>;
   // A half turn around its own center leaves the layer's footprint where it was.
   if (flipped && UPRIGHT_TYPES.has(layer.type)) content = <g transform={`rotate(180 ${cx} ${cy})`}>{content}</g>;
   if (!pop) return <g>{content}</g>;
@@ -183,19 +187,9 @@ function LayerContent({
       );
 
     case "image": {
-      // The layer box is the turned footprint; draw the card upright in it, then turn it.
-      const rotation = layer.rotation ?? 0;
-      const sideways = isSideways(rotation);
-      const width = Math.max(sideways ? layer.height : layer.width, 1);
-      const height = Math.max(sideways ? layer.width : layer.height, 1);
-      const cx = layer.x + layer.width / 2;
-      const cy = layer.y + layer.height / 2;
-      const box = { x: cx - width / 2, y: cy - height / 2, width, height };
+      const box = { x: layer.x, y: layer.y, width: Math.max(layer.width, 1), height: Math.max(layer.height, 1) };
       return (
-        <g
-          onDoubleClick={() => onCardRotate(id)}
-          transform={rotation ? `rotate(${rotation} ${cx} ${cy})` : undefined}
-        >
+        <g onDoubleClick={() => onCardRotate(id)}>
           {layer.faceDown ? (
             <CardBack {...common} {...box} />
           ) : (

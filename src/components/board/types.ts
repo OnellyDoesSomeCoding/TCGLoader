@@ -58,9 +58,6 @@ export type ImageLayer = {
   finish?: Finish;
   // Face-down cards show the shared card back to everyone.
   faceDown?: boolean;
-  // Clockwise turn in degrees: 0, 90, 180 or 270. Missing means 0. x/y/width/height
-  // are always the turned footprint, so a sideways card's width and height are swapped.
-  rotation?: number;
 };
 
 /** A stack of cards on the board. Its cards live in storage `piles[id]`, last = top. */
@@ -183,6 +180,17 @@ export type PackCard = Card & { weight: number; guaranteed?: boolean };
 /** Layers grouped together share a `groupId`, so they're selected and moved as one. */
 type Grouping = { groupId?: string };
 
+/**
+ * A clockwise turn in degrees, 0 up to 360, about the layer's center. Missing means 0.
+ * x/y/width/height are the footprint: the upright box, with width and height swapped when the
+ * turn is nearer sideways (90° or 270°) than upright. See `uprightBox` in geometry.ts.
+ * Strokes (paths, lines, arrows) never have one: turning them turns their points instead.
+ */
+export type Turning = { rotation?: number };
+
+/** Locked layers can be selected, but not moved, resized, turned, edited or deleted until they're unlocked. */
+type Locking = { locked?: boolean };
+
 export type Layer = (
   | ShapeLayer
   | StrokeLayer
@@ -197,7 +205,9 @@ export type Layer = (
   | TimerLayer
   | PackLayer
 ) &
-  Grouping;
+  Grouping &
+  Turning &
+  Locking;
 export type LayerType = Layer["type"];
 
 /** Where dragged cards will land when released. Things dropped on your backpack are saved to it. */
@@ -206,7 +216,7 @@ export type DropTarget = { kind: "hand" } | { kind: "backpack" } | { kind: "pile
 /** Read-only point list, as returned by Liveblocks' immutable storage snapshots. */
 export type Points = ReadonlyArray<ReadonlyArray<number>>;
 
-export type Tool = "select" | "hand" | "pen" | "text" | "rectangle" | "ellipse" | "line" | "arrow";
+export type Tool = "select" | "hand" | "pen" | "eraser" | "text" | "rectangle" | "ellipse" | "line" | "arrow";
 export type InsertTool = "rectangle" | "ellipse" | "line" | "arrow";
 
 export type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";

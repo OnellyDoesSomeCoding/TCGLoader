@@ -1,4 +1,5 @@
 import { LiveList, LiveMap, type LiveObject } from "@liveblocks/client";
+import { isSideways } from "./geometry";
 import type { Card, Crop, Finish, ImageLayer } from "./types";
 
 type Root = LiveObject<Liveblocks["Storage"]>;
@@ -71,11 +72,6 @@ export function popTop(list: LiveList<Card>): Card | null {
   const card = list.get(list.length - 1)!;
   list.delete(list.length - 1);
   return card;
-}
-
-/** True when a card is turned on its side, so its footprint's width and height are swapped. */
-export function isSideways(rotation: number | undefined) {
-  return (rotation ?? 0) % 180 !== 0;
 }
 
 /** A board card as it goes into a pile or hand: turned back upright. */

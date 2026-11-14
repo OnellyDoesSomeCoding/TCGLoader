@@ -1,6 +1,7 @@
 // What a backpack item holds, shared by the board (saving and placing) and the server (checking and
 // storing). Free of client-only code so server actions can import it.
-import type { Card, ImageLayer, Layer, LayerType, PackCard, PackLayer } from "./types";
+import { isSideways } from "./geometry";
+import type { Card, ImageLayer, Layer, LayerType, PackCard, PackLayer, Turning } from "./types";
 
 export type BackpackKind = "asset" | "deck" | "pack";
 
@@ -101,8 +102,8 @@ function plainCard(card: Readonly<Card>): Card {
 }
 
 /** A board card as a card, turned back upright (like cardFromImage, which needs the Liveblocks client). */
-function uprightCard(layer: Readonly<ImageLayer>): Card {
-  const sideways = (layer.rotation ?? 0) % 180 !== 0;
+function uprightCard(layer: Readonly<ImageLayer & Turning>): Card {
+  const sideways = isSideways(layer.rotation);
   return plainCard({
     ...layer,
     width: sideways ? layer.height : layer.width,

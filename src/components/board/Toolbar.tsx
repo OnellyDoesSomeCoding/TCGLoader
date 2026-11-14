@@ -9,6 +9,7 @@ const TOOLS: { tool: Tool; icon: IconName; label: string; key: string }[] = [
   { tool: "select", icon: "select", label: "Select", key: "V" },
   { tool: "hand", icon: "hand", label: "Pan", key: "H" },
   { tool: "pen", icon: "pen", label: "Draw", key: "P" },
+  { tool: "eraser", icon: "eraser", label: "Eraser: drag over drawings, lines and arrows", key: "E" },
   { tool: "text", icon: "text", label: "Text", key: "T" },
   { tool: "rectangle", icon: "rectangle", label: "Rectangle", key: "R" },
   { tool: "ellipse", icon: "ellipse", label: "Ellipse", key: "O" },
@@ -16,7 +17,8 @@ const TOOLS: { tool: Tool; icon: IconName; label: string; key: string }[] = [
   { tool: "arrow", icon: "arrow", label: "Arrow", key: "A" },
 ];
 // On small screens, text and the shapes share one toolbar button.
-const SHAPE_TOOLS = TOOLS.slice(3);
+const SHAPES_FROM = TOOLS.findIndex((t) => t.tool === "text");
+const SHAPE_TOOLS = TOOLS.slice(SHAPES_FROM);
 
 export function ToolButton({
   icon,
@@ -101,7 +103,7 @@ export function Toolbar({
 
   const tools = (
     <>
-      {(compact ? TOOLS.slice(0, 3) : TOOLS).map((t) => (
+      {(compact ? TOOLS.slice(0, SHAPES_FROM) : TOOLS).map((t) => (
         <ToolButton
           key={t.tool}
           icon={t.icon}
@@ -339,6 +341,7 @@ export function StyleBar({
   multiSelect,
   selectionActions,
   contextActions = [],
+  onUnlock,
 }: {
   // Phones held upright: the full width under the header instead of centered at the top.
   narrow: boolean;
@@ -352,21 +355,39 @@ export function StyleBar({
     onSendToBack: () => void;
     onDuplicate: () => void;
     onDelete: () => void;
+    onLock: () => void;
     // Left out when there's nothing to group or ungroup.
     onGroup?: () => void;
     onUngroup?: () => void;
   };
   // Actions that depend on what is selected, e.g. "Cut into cards" or pile actions.
   contextActions?: ContextAction[];
+  // Set when the selection has a locked layer: then unlocking is the only thing on offer.
+  onUnlock?: () => void;
 }) {
+  const position = narrow ? "inset-x-3 top-15" : "left-1/2 top-3 max-w-[calc(100vw-2rem)] -translate-x-1/2";
+  if (onUnlock) {
+    return (
+      <div className={`absolute flex items-center justify-center rounded-xl border border-zinc-200 bg-white px-3 py-1.5 shadow-md ${position}`}>
+        <button
+          type="button"
+          title="Unlock so it can be moved, changed or deleted again"
+          onClick={onUnlock}
+          className="flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-brand hover:bg-brand/10"
+        >
+          <Icon name="unlock" className="size-4" />
+          Unlock
+        </button>
+      </div>
+    );
+  }
+
   const hasStyle = controls.color || controls.fill || controls.strokeWidth || controls.fontSize;
   if (!hasStyle && !selectionActions) return null;
 
   return (
     <div
-      className={`absolute flex items-center gap-3 overflow-x-auto overscroll-x-contain rounded-xl border border-zinc-200 bg-white px-3 py-1.5 shadow-md touch-pan-x ${
-        narrow ? "inset-x-3 top-15" : "left-1/2 top-3 max-w-[calc(100vw-2rem)] -translate-x-1/2"
-      }`}
+      className={`absolute flex items-center gap-3 overflow-x-auto overscroll-x-contain rounded-xl border border-zinc-200 bg-white px-3 py-1.5 shadow-md touch-pan-x ${position}`}
     >
       {controls.color && (
         <Swatches label="Color" values={COLORS} value={style.color} onPick={(color) => onChange({ color })} />
@@ -441,6 +462,7 @@ export function StyleBar({
             {selectionActions.onUngroup && (
               <SmallButton icon="ungroup" label="Ungroup (Ctrl+Shift+G)" onClick={selectionActions.onUngroup} />
             )}
+            <SmallButton icon="lock" label="Lock: keep it from being moved, changed or deleted" onClick={selectionActions.onLock} />
             <SmallButton icon="front" label="Bring to front" onClick={selectionActions.onBringToFront} />
             <SmallButton icon="back" label="Send to back" onClick={selectionActions.onSendToBack} />
             <SmallButton icon="duplicate" label="Duplicate (Ctrl+D)" onClick={selectionActions.onDuplicate} />
