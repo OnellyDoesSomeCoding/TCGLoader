@@ -8,8 +8,8 @@ import {
   type CardDesign,
   type CardKit,
   type Colors,
+  type CardStyle,
   type Layout,
-  type VariantId,
 } from "./design";
 import { RULES_FONT, fontStack, nameFont } from "./fonts";
 import { drawLayout, drawLine, layoutText, parseRules, type InkStyle } from "./richText";
@@ -64,8 +64,7 @@ function polygon(ctx: CanvasRenderingContext2D, points: number[][]) {
 }
 
 /** The picture, cropped to `rect`, with its tint and blur. */
-function drawArt(ctx: CanvasRenderingContext2D, rect: Rect, design: CardDesign, variant: VariantId, opts: DrawOptions) {
-  const v = design.variants[variant];
+function drawArt(ctx: CanvasRenderingContext2D, rect: Rect, v: CardStyle, opts: DrawOptions) {
   ctx.save();
   ctx.beginPath();
   ctx.rect(rect.x, rect.y, rect.w, rect.h);
@@ -128,42 +127,51 @@ function drawClassicFrame(ctx: CanvasRenderingContext2D, design: CardDesign, kit
 
 type IconRow = { left: number; centerY: number };
 
-// The built-in icons are pixel art about 20 pixels tall, drawn `pixel` card pixels per art pixel.
-// Bigger uploaded icons are scaled to the same height and smoothed instead.
-const ICON_UNITS = 20;
+// Icons sit in square slots SLOT_UNITS art pixels wide, so narrow icons (iron) take the same room as
+// wide ones (dew). The built-in icons are pixel art at most 10 pixels across, drawn `unit` card pixels
+// per art pixel. Bigger uploaded icons are scaled down to fit the slot, and smoothed if they're large.
+const SLOT_UNITS = 10;
 
-function iconBox(img: HTMLImageElement, pixel: number) {
-  const units = img.naturalHeight > 32 ? ICON_UNITS / img.naturalHeight : 1;
-  return { w: img.naturalWidth * units * pixel, h: img.naturalHeight * units * pixel, smooth: units !== 1 };
+function iconBox(img: HTMLImageElement, unit: number) {
+  const size = Math.max(img.naturalWidth, img.naturalHeight);
+  const k = size > SLOT_UNITS ? SLOT_UNITS / size : 1;
+  return { w: img.naturalWidth * k * unit, h: img.naturalHeight * k * unit, smooth: size > 32 };
 }
 
-function drawIcon(ctx: CanvasRenderingContext2D, img: HTMLImageElement, x: number, cy: number, pixel: number) {
-  const { w, h, smooth } = iconBox(img, pixel);
+function drawIcon(ctx: CanvasRenderingContext2D, img: HTMLImageElement, x: number, cy: number, unit: number) {
+  const { w, h, smooth } = iconBox(img, unit);
   ctx.imageSmoothingEnabled = smooth;
   ctx.drawImage(img, Math.round(x), Math.round(cy - h / 2), Math.round(w), Math.round(h));
 }
 
-/** The element and card type icons, right-aligned at `right`. Returns where the row starts. */
-function drawIcons(ctx: CanvasRenderingContext2D, urls: string[], right: number, centerY: number, pixel: number, gap: number, opts: DrawOptions): IconRow {
-  const icons = urls.map((u) => opts.icon(u)).filter((i): i is HTMLImageElement => i !== null);
-  const widths = icons.map((i) => iconBox(i, pixel).w);
-  const total = widths.reduce((a, b) => a + b, 0) + gap * Math.max(0, icons.length - 1);
-  let x = right - total;
+function loadedIcons(urls: string[], opts: DrawOptions) {
+  return urls.map((u) => opts.icon(u)).filter((i): i is HTMLImageElement => i !== null);
+}
+
+function iconRowWidth(count: number, unit: number, gap: number) {
+  return count * SLOT_UNITS * unit + gap * Math.max(0, count - 1);
+}
+
+/** The element and card type icons, one slot each, right-aligned at `right`. Returns where the row starts. */
+function drawIcons(ctx: CanvasRenderingContext2D, urls: string[], right: number, centerY: number, unit: number, gap: number, opts: DrawOptions): IconRow {
+  const icons = loadedIcons(urls, opts);
+  const slot = SLOT_UNITS * unit;
+  let x = right - iconRowWidth(icons.length, unit, gap);
   const left = x;
   ctx.save();
-  icons.forEach((img, i) => {
-    drawIcon(ctx, img, x, centerY, pixel);
-    x += widths[i] + gap;
+  icons.forEach((img) => {
+    drawIcon(ctx, img, x + (slot - iconBox(img, unit).w) / 2, centerY, unit);
+    x += slot + gap;
   });
   ctx.restore();
   return { left: icons.length ? left : right, centerY };
 }
 
 /** An icon centered on (cx, cy) with a value in a white box on top, like the cost and stats. */
-function drawBadge(ctx: CanvasRenderingContext2D, url: string, value: string, cx: number, cy: number, pixel: number, opts: DrawOptions, boxDy = 0) {
+function drawBadge(ctx: CanvasRenderingContext2D, url: string, value: string, cx: number, cy: number, unit: number, opts: DrawOptions, boxDy = 0) {
   const img = opts.icon(url);
   ctx.save();
-  if (img) drawIcon(ctx, img, cx - iconBox(img, pixel).w / 2, cy, pixel);
+  if (img) drawIcon(ctx, img, cx - iconBox(img, unit).w / 2, cy, unit);
   const text = value.trim();
   if (text) {
     ctx.font = `${BADGE_FONT}px ${RULES_FONT}`;
@@ -182,15 +190,18 @@ function drawBadge(ctx: CanvasRenderingContext2D, url: string, value: string, cx
   ctx.restore();
 }
 
-function iconWidth(opts: DrawOptions, url: string, pixel: number, fallback: number) {
+function iconWidth(opts: DrawOptions, url: string, unit: number, fallback: number) {
   const img = opts.icon(url);
-  return img ? iconBox(img, pixel).w : fallback;
+  return img ? iconBox(img, unit).w : fallback;
 }
 
 const COST_Y = 1133;
 const STAT_Y = 1139;
-const COST_PIXEL = 5;
-const STAT_PIXEL = 4.4;
+// Card pixels per art pixel.
+const ICON_UNIT = 8.6;
+const COST_UNIT = 10;
+const DURATION_UNIT = 10.4;
+const STAT_UNIT = 8.8;
 // Heroes' stats sit a little left of the middle on the cards.
 const HERO_STATS_X = 405;
 
@@ -206,13 +217,13 @@ function drawBottomRow(ctx: CanvasRenderingContext2D, design: CardDesign, kit: C
     ] as const) {
       if (!value.trim()) continue;
       // Long values like "X+1" are wider than the icon; the next badge goes after the wider one.
-      const w = Math.max(iconWidth(opts, url, COST_PIXEL, 70), ctx.measureText(value.trim()).width + 9);
-      drawBadge(ctx, url, value, x + w / 2, COST_Y, COST_PIXEL, opts);
+      const w = Math.max(iconWidth(opts, url, COST_UNIT, 70), ctx.measureText(value.trim()).width + 9);
+      drawBadge(ctx, url, value, x + w / 2, COST_Y, COST_UNIT, opts);
       x += w + 14;
     }
   }
   if (fields.duration && design.duration.trim()) {
-    drawBadge(ctx, kit.icons.duration, design.duration, 794, COST_Y, 5.2, opts);
+    drawBadge(ctx, kit.icons.duration, design.duration, 794, COST_Y, DURATION_UNIT, opts);
   }
   // [icon, value, how far to nudge the value's box up or down]
   type Stat = [string, string, number];
@@ -221,19 +232,19 @@ function drawBottomRow(ctx: CanvasRenderingContext2D, design: CardDesign, kit: C
   // The heart's middle is above its center.
   if (fields.health && design.health.trim()) stats.push([kit.icons.health, design.health, -4]);
   if (stats.length === 0) return;
-  const widths = stats.map(([url]) => iconWidth(opts, url, STAT_PIXEL, 80));
+  const widths = stats.map(([url]) => iconWidth(opts, url, STAT_UNIT, 80));
   const gap = 0;
   const total = widths.reduce((a, b) => a + b, 0) + gap * (stats.length - 1);
   // Heroes have their Posture in the middle; minions their stats at the bottom right.
   let x = design.type === "hero" ? HERO_STATS_X - total / 2 : 804 - total;
   const y = design.type === "hero" ? 1128 : STAT_Y;
   stats.forEach(([url, value, dy], i) => {
-    drawBadge(ctx, url, value, x + widths[i] / 2, y, STAT_PIXEL, opts, dy);
+    drawBadge(ctx, url, value, x + widths[i] / 2, y, STAT_UNIT, opts, dy);
     x += widths[i] + gap;
   });
 }
 
-function inkFor(style: CardDesign["variants"]["normal"]["textStyle"]): InkStyle {
+function inkFor(style: CardStyle["textStyle"]): InkStyle {
   if (style === "dark-outline") return { ink: "#111111", outline: "#ffffff", outlineWidth: 4 };
   if (style === "light-outline") return { ink: "#ffffff", outline: "#111111", outlineWidth: 4 };
   return { ink: "#1a1a1a", outline: null, outlineWidth: 0 };
@@ -246,9 +257,9 @@ function iconUrls(design: CardDesign, kit: CardKit) {
   return [...elements, kit.icons[design.type]];
 }
 
-/** Draws `variant` of a card onto a canvas of CARD_PX size. */
-export function drawCard(ctx: CanvasRenderingContext2D, design: CardDesign, variant: VariantId, kit: CardKit, opts: DrawOptions) {
-  const v = design.variants[variant];
+/** Draws a card onto a canvas of CARD_PX size. */
+export function drawCard(ctx: CanvasRenderingContext2D, design: CardDesign, kit: CardKit, opts: DrawOptions) {
+  const v = design.style;
   const layout = v.layout;
   const colors = frameColors(design, kit);
   ctx.save();
@@ -261,7 +272,7 @@ export function drawCard(ctx: CanvasRenderingContext2D, design: CardDesign, vari
     drawClassicFrame(ctx, design, kit);
     ctx.fillStyle = "#e2e2e2";
     ctx.fillRect(ART_BORDER.x, ART_BORDER.y, ART_BORDER.w, ART_BORDER.h);
-    drawArt(ctx, artRect("classic"), design, variant, opts);
+    drawArt(ctx, artRect("classic"), v, opts);
     ctx.fillStyle = CARD_GRAY;
     ctx.fillRect(RULES_BOX.x, RULES_BOX.y, RULES_BOX.w, RULES_BOX.h);
     ctx.strokeStyle = "rgb(255 255 255 / 0.45)";
@@ -270,31 +281,29 @@ export function drawCard(ctx: CanvasRenderingContext2D, design: CardDesign, vari
   } else {
     ctx.fillStyle = v.border || (layout === "showcase" ? colors.border : CARD_GRAY);
     ctx.fillRect(0, 0, W, H);
-    drawArt(ctx, artRect(layout), design, variant, opts);
+    drawArt(ctx, artRect(layout), v, opts);
   }
 
   // Icons, in the corner tab on showcase cards.
   const urls = iconUrls(design, kit);
   let row: IconRow;
   if (layout === "showcase") {
-    const pixel = 4.3;
     const gap = 8;
-    const widths = urls.map((u) => iconWidth(opts, u, pixel, 0)).filter((w) => w > 0);
-    const total = widths.reduce((a, b) => a + b, 0) + gap * Math.max(0, widths.length - 1);
+    const total = iconRowWidth(loadedIcons(urls, opts).length, ICON_UNIT, gap);
     const tabLeft = Math.min(W - 160, 850 - total - 50);
     ctx.fillStyle = v.border || colors.border;
     ctx.beginPath();
     ctx.roundRect(tabLeft, -60, W - tabLeft + 60, 167 + 60, [0, 0, 0, 110]);
     ctx.fill();
-    row = drawIcons(ctx, urls, 850, 90, pixel, gap, opts);
+    row = drawIcons(ctx, urls, 850, 90, ICON_UNIT, gap, opts);
     row = { ...row, left: tabLeft };
   } else {
-    row = drawIcons(ctx, urls, 838, 83, 4.3, 4, opts);
+    row = drawIcons(ctx, urls, 838, 83, ICON_UNIT, 4, opts);
   }
 
   // Name.
   const font = nameFont(v.nameFont);
-  const name = (v.name.trim() || design.name.trim()) || (opts.hint ? "Card name" : "");
+  const name = design.name.trim() || (opts.hint ? "Card name" : "");
   if (name) {
     const showcase = layout === "showcase";
     const x = showcase ? 40 : 44;
@@ -334,13 +343,13 @@ export function drawCard(ctx: CanvasRenderingContext2D, design: CardDesign, vari
 }
 
 /** The card as an image file: WebP where the browser can make one (much smaller), else PNG. */
-export async function renderCardBlob(design: CardDesign, variant: VariantId, kit: CardKit, opts: DrawOptions): Promise<Blob> {
+export async function renderCardBlob(design: CardDesign, kit: CardKit, opts: DrawOptions): Promise<Blob> {
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("This browser can't draw cards.");
-  drawCard(ctx, design, variant, kit, { ...opts, hint: undefined });
+  drawCard(ctx, design, kit, { ...opts, hint: undefined });
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/webp", 0.92));
   if (blob && blob.type === "image/webp") return blob;
   const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));

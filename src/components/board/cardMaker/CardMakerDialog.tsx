@@ -15,15 +15,14 @@ import {
   layoutDefaults,
   newDesign,
   typeFields,
-  typeLayouts,
+  typeLayout,
   type CardDesign,
   type CardKit,
   type ArtCrop,
   type CardType,
   type Layout,
+  type CardStyle,
   type TextStyle,
-  type VariantDesign,
-  type VariantId,
 } from "./design";
 import { clearDraft, loadDraft, saveDraft } from "./draft";
 import { NAME_FONTS, loadFonts } from "./fonts";
@@ -45,11 +44,6 @@ const TEXT_STYLES: { id: TextStyle; name: string }[] = [
   { id: "dark", name: "Dark" },
   { id: "dark-outline", name: "Dark, white outline" },
   { id: "light-outline", name: "White, black outline" },
-];
-
-const VARIANTS: { id: VariantId; name: string }[] = [
-  { id: "normal", name: "Normal" },
-  { id: "alt", name: "Alt art" },
 ];
 
 async function decode(blob: Blob): Promise<HTMLImageElement> {
@@ -132,8 +126,7 @@ export function CardMaker({
 }: DialogProps & { kit: CardKit; customized: boolean; onSaveKit: (kit: CardKit) => void }) {
   const [tab, setTab] = useState<"card" | "kit">("card");
   const [design, setDesign] = useState<CardDesign>(() => newDesign(kit));
-  const [arts, setArts] = useState<Partial<Record<VariantId, Art>>>({});
-  const [variant, setVariant] = useState<VariantId>("normal");
+  const [art, setArt] = useState<Art | null>(null);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -144,9 +137,8 @@ export function CardMaker({
   const rulesRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const v = design.variants[variant];
+  const v = design.style;
   const fields = typeFields(design.type);
-  const art = arts[variant] ?? null;
 
   // Picks up the draft from last time.
   useEffect(() => {
@@ -155,17 +147,14 @@ export function CardMaker({
       if (cancelled) return;
       if (draft) {
         setDesign(draft.design);
-        const loaded: Partial<Record<VariantId, Art>> = {};
-        for (const id of ["normal", "alt"] as const) {
-          const blob = draft.arts[id];
-          if (!blob) continue;
+        if (draft.art) {
           try {
-            loaded[id] = await artFromFile(blob);
+            const loaded = await artFromFile(draft.art);
+            if (!cancelled) setArt(loaded);
           } catch {
             // A picture that can't be read any more is just left out.
           }
         }
-        if (!cancelled) setArts(loaded);
       }
       if (!cancelled) setReady(true);
     });
@@ -178,13 +167,10 @@ export function CardMaker({
   useEffect(() => {
     if (!ready) return;
     const t = setTimeout(() => {
-      saveDraft(boardId, {
-        design,
-        arts: { ...(arts.normal ? { normal: arts.normal.blob } : {}), ...(arts.alt ? { alt: arts.alt.blob } : {}) },
-      });
+      saveDraft(boardId, { design, art: art?.blob ?? null });
     }, 400);
     return () => clearTimeout(t);
-  }, [boardId, design, arts, ready]);
+  }, [boardId, design, art, ready]);
 
   // Icons and fonts load in the background; the preview redraws as each arrives.
   useEffect(() => {
@@ -192,10 +178,10 @@ export function CardMaker({
       if (!loadedImage(url)) loadImage(url).then(() => setLoads((n) => n + 1), () => {});
     }
   }, [kit]);
-  const fontIds = `${design.variants.normal.nameFont},${design.variants.alt.nameFont}`;
+  const fontId = v.nameFont;
   useEffect(() => {
-    loadFonts(fontIds.split(",")).then(() => setLoads((n) => n + 1));
-  }, [fontIds]);
+    loadFonts([fontId]).then(() => setLoads((n) => n + 1));
+  }, [fontId]);
 
   // Draws the preview.
   useEffect(() => {
@@ -203,39 +189,35 @@ export function CardMaker({
     if (!canvas || tab !== "card") return;
     const frame = requestAnimationFrame(() => {
       const ctx = canvas.getContext("2d");
-      if (ctx) drawCard(ctx, design, variant, kit, { art, icon: loadedImage, hint: "Upload a picture" });
+      if (ctx) drawCard(ctx, design, kit, { art, icon: loadedImage, hint: "Upload a picture" });
     });
     return () => cancelAnimationFrame(frame);
-  }, [design, variant, kit, art, loads, tab]);
+  }, [design, kit, art, loads, tab]);
 
   const update = useCallback((patch: Partial<CardDesign>) => setDesign((d) => ({ ...d, ...patch })), []);
-  const updateVariant = useCallback(
-    (patch: Partial<VariantDesign>, id: VariantId = variant) =>
-      setDesign((d) => ({ ...d, variants: { ...d.variants, [id]: { ...d.variants[id], ...patch } } })),
-    [variant],
+  const updateStyle = useCallback(
+    (patch: Partial<CardStyle>) => setDesign((d) => ({ ...d, style: { ...d.style, ...patch } })),
+    [],
   );
 
+  /** Heroes and trinkets start as showcase cards. A layout picked by hand is kept. */
   function changeType(type: CardType) {
-    const layouts = typeLayouts(type);
     setDesign((d) => {
-      const variants = { ...d.variants };
-      (["normal", "alt"] as const).forEach((id, i) => {
-        if (variants[id].layout !== layouts[i]) {
-          variants[id] = { ...variants[id], layout: layouts[i], ...layoutDefaults(layouts[i], kit) };
-        }
-      });
-      return { ...d, type, variants };
+      const before = typeLayout(d.type);
+      const after = typeLayout(type);
+      const keep = d.style.layout !== before || before === after;
+      return { ...d, type, style: keep ? d.style : { ...d.style, layout: after, ...layoutDefaults(after, kit) } };
     });
   }
 
   function changeLayout(layout: Layout) {
     const crop = { ...v.crop, zoom: Math.max(1, v.crop.zoom) };
-    updateVariant({ layout, ...layoutDefaults(layout, kit), crop: art ? clampCrop(crop, art, layout) : crop });
+    updateStyle({ layout, ...layoutDefaults(layout, kit), crop: art ? clampCrop(crop, art, layout) : crop });
   }
 
   /** Moves or zooms the picture, keeping it over its window. */
   function setCrop(crop: ArtCrop) {
-    updateVariant({ crop: art ? clampCrop(crop, art, v.layout) : crop });
+    updateStyle({ crop: art ? clampCrop(crop, art, v.layout) : crop });
   }
 
   async function pickArt(file: File | undefined) {
@@ -251,8 +233,8 @@ export function CardMaker({
     }
     try {
       const next = await artFromFile(file);
-      setArts((a) => ({ ...a, [variant]: next }));
-      updateVariant({ crop: { cx: 0.5, cy: 0.5, zoom: 1 } });
+      setArt(next);
+      updateStyle({ crop: { cx: 0.5, cy: 0.5, zoom: 1 } });
     } catch {
       setError("Couldn't read that picture.");
     }
@@ -263,13 +245,13 @@ export function CardMaker({
     const rect = artRect(v.layout);
     const cover = Math.max(rect.w / art.width, rect.h / art.height);
     const contain = Math.min(rect.w / art.width, rect.h / art.height);
-    updateVariant({ crop: { cx: 0.5, cy: 0.5, zoom: mode === "fill" ? 1 : contain / cover } });
+    updateStyle({ crop: { cx: 0.5, cy: 0.5, zoom: mode === "fill" ? 1 : contain / cover } });
   }
 
   // ---- Dragging and zooming the picture in the preview --------------------
 
   const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const gesture = useRef<{ crop: VariantDesign["crop"]; x: number; y: number; distance: number } | null>(null);
+  const gesture = useRef<{ crop: ArtCrop; x: number; y: number; distance: number } | null>(null);
 
   function toCanvas(e: { clientX: number; clientY: number }) {
     const r = previewRef.current!.getBoundingClientRect();
@@ -354,22 +336,14 @@ export function CardMaker({
 
   // ---- Creating -------------------------------------------------------------
 
-  async function create(which: VariantId[]) {
+  async function create() {
     setError(null);
-    const bare = which.filter((id) => !arts[id]).map((id) => (id === "normal" ? "normal" : "alt art"));
-    if (bare.length && !window.confirm(`The ${bare.join(" and ")} has no picture. Create it anyway?`)) return;
+    if (!art && !window.confirm("This card has no picture. Create it anyway?")) return;
     setBusy(true);
     try {
-      await Promise.all([
-        loadFonts(which.map((id) => design.variants[id].nameFont)),
-        ...allIconUrls(kit).map((url) => loadImage(url).catch(() => null)),
-      ]);
-      const cards: MadeCard[] = [];
-      for (const id of which) {
-        const blob = await renderCardBlob(design, id, kit, { art: arts[id] ?? null, icon: loadedImage });
-        cards.push({ blob, name: fileNameFor(design.variants[id].name || design.name, id) });
-      }
-      if (await onCreate(cards)) onClose();
+      await Promise.all([loadFonts([v.nameFont]), ...allIconUrls(kit).map((url) => loadImage(url).catch(() => null))]);
+      const blob = await renderCardBlob(design, kit, { art, icon: loadedImage });
+      if (await onCreate([{ blob, name: fileNameFor(design.name) }])) onClose();
     } catch (err) {
       setError(
         err instanceof DOMException && err.name === "SecurityError"
@@ -384,8 +358,7 @@ export function CardMaker({
   function startOver() {
     if (!window.confirm("Clear this card and start a new one?")) return;
     setDesign(newDesign(kit, design.type));
-    setArts({});
-    setVariant("normal");
+    setArt(null);
     clearDraft(boardId);
   }
 
@@ -438,7 +411,7 @@ export function CardMaker({
               {/* Preview */}
               <div className="flex shrink-0 flex-col items-center gap-2 bg-zinc-100 p-3 md:w-[400px] md:overflow-y-auto md:p-4">
                 <div className="w-full max-w-[220px] md:max-w-[360px]">
-                  <Segmented label="Variant" value={variant} onChange={setVariant} options={VARIANTS} />
+                  <Segmented label="Layout" value={v.layout} onChange={changeLayout} options={LAYOUTS} />
                 </div>
                 <canvas
                   ref={previewRef}
@@ -452,7 +425,7 @@ export function CardMaker({
                   aria-label="Card preview"
                 />
                 <p className="text-center text-xs text-zinc-500">
-                  {art ? "Drag the picture to move it; scroll or pinch to zoom." : "Upload a picture for this variant below."}
+                  {art ? "Drag the picture to move it; scroll or pinch to zoom." : "Upload a picture below."}
                 </p>
               </div>
 
@@ -549,7 +522,7 @@ export function CardMaker({
                   )}
                 </Section>
 
-                <Section title={`Picture and look: ${variant === "normal" ? "Normal" : "Alt art"}`}>
+                <Section title="Picture and look">
                   <div className="flex flex-wrap items-center gap-2">
                     <button type="button" onClick={() => fileRef.current?.click()} className={smallButton}>
                       <Icon name="image" className="size-3.5" /> {art ? "Change picture" : "Upload picture"}
@@ -576,7 +549,7 @@ export function CardMaker({
                         </label>
                         <button
                           type="button"
-                          onClick={() => setArts((a) => ({ ...a, [variant]: undefined }))}
+                          onClick={() => setArt(null)}
                           className={`${smallButton} hover:text-red-600`}
                         >
                           Remove
@@ -585,26 +558,8 @@ export function CardMaker({
                     )}
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <Field label="Layout">
-                      <select value={v.layout} onChange={(e) => changeLayout(e.target.value as Layout)} className={inputClass}>
-                        {LAYOUTS.map((l) => (
-                          <option key={l.id} value={l.id}>
-                            {l.name}
-                          </option>
-                        ))}
-                      </select>
-                    </Field>
-                    <Field label="Name on this variant" hint="if different">
-                      <input
-                        value={v.name}
-                        maxLength={60}
-                        onChange={(e) => updateVariant({ name: e.target.value })}
-                        placeholder={design.name || "Same as the card"}
-                        className={inputClass}
-                      />
-                    </Field>
                     <Field label="Name font">
-                      <select value={v.nameFont} onChange={(e) => updateVariant({ nameFont: e.target.value })} className={inputClass}>
+                      <select value={v.nameFont} onChange={(e) => updateStyle({ nameFont: e.target.value })} className={inputClass}>
                         {NAME_FONTS.map((f) => (
                           <option key={f.id} value={f.id}>
                             {f.label}
@@ -613,7 +568,7 @@ export function CardMaker({
                       </select>
                     </Field>
                     <Field label="Rules text">
-                      <select value={v.textStyle} onChange={(e) => updateVariant({ textStyle: e.target.value as TextStyle })} className={inputClass}>
+                      <select value={v.textStyle} onChange={(e) => updateStyle({ textStyle: e.target.value as TextStyle })} className={inputClass}>
                         {TEXT_STYLES.map((s) => (
                           <option key={s.id} value={s.id}>
                             {s.name}
@@ -622,7 +577,7 @@ export function CardMaker({
                       </select>
                     </Field>
                     <Field label="Name color">
-                      <ColorStops label="Name color" colors={v.nameFill} onChange={(nameFill) => updateVariant({ nameFill })} rainbow />
+                      <ColorStops label="Name color" colors={v.nameFill} onChange={(nameFill) => updateStyle({ nameFill })} rainbow />
                     </Field>
                     <Field label={`Name outline: ${v.nameOutlineWidth || "none"}`}>
                       <div className="flex items-center gap-2">
@@ -630,7 +585,7 @@ export function CardMaker({
                           type="color"
                           value={hex6(v.nameOutline)}
                           aria-label="Name outline color"
-                          onChange={(e) => updateVariant({ nameOutline: e.target.value })}
+                          onChange={(e) => updateStyle({ nameOutline: e.target.value })}
                           className="size-7 shrink-0 cursor-pointer rounded border border-zinc-300 bg-white p-0.5"
                         />
                         <input
@@ -640,7 +595,7 @@ export function CardMaker({
                           step={1}
                           value={v.nameOutlineWidth}
                           aria-label="Name outline width"
-                          onChange={(e) => updateVariant({ nameOutlineWidth: Number(e.target.value) })}
+                          onChange={(e) => updateStyle({ nameOutlineWidth: Number(e.target.value) })}
                           className="flex-1 accent-brand"
                         />
                       </div>
@@ -654,7 +609,7 @@ export function CardMaker({
                             max={0.95}
                             step={0.005}
                             value={v.textBottom}
-                            onChange={(e) => updateVariant({ textBottom: Number(e.target.value) })}
+                            onChange={(e) => updateStyle({ textBottom: Number(e.target.value) })}
                             className="accent-brand"
                           />
                         </Field>
@@ -664,11 +619,11 @@ export function CardMaker({
                               type="color"
                               value={hex6(v.border || autoColors.border)}
                               aria-label="Border color"
-                              onChange={(e) => updateVariant({ border: e.target.value })}
+                              onChange={(e) => updateStyle({ border: e.target.value })}
                               className="size-7 shrink-0 cursor-pointer rounded border border-zinc-300 bg-white p-0.5"
                             />
                             {v.layout === "showcase" ? (
-                              <button type="button" disabled={!v.border} onClick={() => updateVariant({ border: "" })} className={smallButton}>
+                              <button type="button" disabled={!v.border} onClick={() => updateStyle({ border: "" })} className={smallButton}>
                                 From element
                               </button>
                             ) : (
@@ -678,12 +633,12 @@ export function CardMaker({
                                     key={c}
                                     type="button"
                                     title={c}
-                                    onClick={() => updateVariant({ border: c })}
+                                    onClick={() => updateStyle({ border: c })}
                                     className="size-7 rounded border border-zinc-300"
                                     style={{ background: c }}
                                   />
                                 ))}
-                                <button type="button" onClick={() => updateVariant({ border: autoColors.left[0] })} className={smallButton}>
+                                <button type="button" onClick={() => updateStyle({ border: autoColors.left[0] })} className={smallButton}>
                                   Element
                                 </button>
                               </>
@@ -698,7 +653,7 @@ export function CardMaker({
                           type="color"
                           value={hex6(v.tint)}
                           aria-label="Tint color"
-                          onChange={(e) => updateVariant({ tint: e.target.value })}
+                          onChange={(e) => updateStyle({ tint: e.target.value })}
                           className="size-7 shrink-0 cursor-pointer rounded border border-zinc-300 bg-white p-0.5"
                         />
                         <input
@@ -708,7 +663,7 @@ export function CardMaker({
                           step={0.01}
                           value={v.tintAlpha}
                           aria-label="Tint strength"
-                          onChange={(e) => updateVariant({ tintAlpha: Number(e.target.value) })}
+                          onChange={(e) => updateStyle({ tintAlpha: Number(e.target.value) })}
                           className="flex-1 accent-brand"
                         />
                       </div>
@@ -720,7 +675,7 @@ export function CardMaker({
                         max={30}
                         step={1}
                         value={v.blur}
-                        onChange={(e) => updateVariant({ blur: Number(e.target.value) })}
+                        onChange={(e) => updateStyle({ blur: Number(e.target.value) })}
                         className="accent-brand"
                       />
                     </Field>
@@ -804,32 +759,14 @@ export function CardMaker({
                 New card
               </button>
               {error && <p className="min-w-0 flex-1 text-sm text-red-600">{error}</p>}
-              <div className="ml-auto flex flex-wrap justify-end gap-2">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => create(["normal"])}
-                  className="rounded-lg border border-zinc-300 px-3 py-2 text-sm font-medium hover:bg-zinc-50 disabled:opacity-40"
-                >
-                  Create normal
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => create(["alt"])}
-                  className="rounded-lg border border-zinc-300 px-3 py-2 text-sm font-medium hover:bg-zinc-50 disabled:opacity-40"
-                >
-                  Create alt art
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => create(["normal", "alt"])}
-                  className="rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand-strong disabled:opacity-40"
-                >
-                  {busy ? "Creating…" : "Create both"}
-                </button>
-              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={create}
+                className="ml-auto rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand-strong disabled:opacity-40"
+              >
+                {busy ? "Creating…" : "Create card"}
+              </button>
             </div>
           </>
         )}

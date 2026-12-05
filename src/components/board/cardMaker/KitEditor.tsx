@@ -55,7 +55,7 @@ function IconButton({ src, label, onPick }: { src: string; label: string; onPick
         className="grid size-10 shrink-0 place-items-center rounded-md border border-zinc-300 bg-zinc-50 hover:border-brand"
       >
         {/* eslint-disable-next-line @next/next/no-img-element -- tiny pixel icons, often data: URLs */}
-        <img src={src} alt="" className="max-h-8 max-w-8 [image-rendering:pixelated]" />
+        <img src={src} alt="" className="size-8 object-contain [image-rendering:pixelated]" />
       </button>
       <input
         ref={ref}

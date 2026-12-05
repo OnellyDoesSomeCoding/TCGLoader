@@ -1,8 +1,8 @@
 // The card being made, kept in this browser (IndexedDB, which has room for pictures) so closing the
 // dialog by accident loses nothing. One draft per board.
-import type { CardDesign, VariantId } from "./design";
+import { upgradeDesign, type CardDesign } from "./design";
 
-export type Draft = { design: CardDesign; arts: Partial<Record<VariantId, Blob>> };
+export type Draft = { design: CardDesign; art: Blob | null };
 
 const DB_NAME = "tcgloader-card-maker";
 const STORE = "drafts";
@@ -31,8 +31,13 @@ async function run<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) =>
 
 export async function loadDraft(boardId: string): Promise<Draft | null> {
   try {
-    const draft = (await run("readonly", (s) => s.get(boardId))) as Draft | undefined;
-    return draft?.design?.variants ? draft : null;
+    const saved = (await run("readonly", (s) => s.get(boardId))) as
+      | { design?: unknown; art?: Blob | null; arts?: { normal?: Blob } }
+      | undefined;
+    const design = upgradeDesign(saved?.design);
+    if (!design) return null;
+    // Older drafts kept a picture for the normal and the alt art version.
+    return { design, art: saved?.art ?? saved?.arts?.normal ?? null };
   } catch {
     return null;
   }

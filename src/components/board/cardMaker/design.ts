@@ -8,7 +8,6 @@ export const CARD_PX = { width: 877, height: 1240 };
 
 export type CardType = "minion" | "edict" | "domain" | "hero" | "trinket";
 export type Layout = "classic" | "full" | "showcase";
-export type VariantId = "normal" | "alt";
 /** Rules text: dark ink, dark ink with a white outline, or white ink with a black outline. */
 export type TextStyle = "dark" | "dark-outline" | "light-outline";
 
@@ -69,10 +68,9 @@ export type ArtCrop = {
   zoom: number;
 };
 
-export type VariantDesign = {
+/** How the card looks: its layout, picture crop and name and text styling. */
+export type CardStyle = {
   layout: Layout;
-  // Empty means the card's name. Alt arts can have small name differences.
-  name: string;
   crop: ArtCrop;
   tint: string;
   // 0 (no tint) to 1.
@@ -106,7 +104,7 @@ export type CardDesign = {
   attack: string;
   health: string;
   duration: string;
-  variants: Record<VariantId, VariantDesign>;
+  style: CardStyle;
 };
 
 export const MAX_ELEMENTS = 3;
@@ -280,8 +278,8 @@ export function kitOrDefault(kit: Readonly<CardKit> | null | undefined): CardKit
 
 export const CARD_GRAY = "#d9d9d9";
 
-/** A variant's look when it switches to `layout`. */
-export function layoutDefaults(layout: Layout, kit: CardKit): Omit<VariantDesign, "layout" | "name" | "crop" | "tint" | "tintAlpha" | "blur"> {
+/** The card's look when it switches to `layout`. */
+export function layoutDefaults(layout: Layout, kit: CardKit): Omit<CardStyle, "layout" | "crop" | "tint" | "tintAlpha" | "blur"> {
   switch (layout) {
     case "classic":
       return {
@@ -316,10 +314,9 @@ export function layoutDefaults(layout: Layout, kit: CardKit): Omit<VariantDesign
   }
 }
 
-export function newVariant(layout: Layout, kit: CardKit): VariantDesign {
+export function newStyle(layout: Layout, kit: CardKit): CardStyle {
   return {
     layout,
-    name: "",
     crop: { cx: 0.5, cy: 0.5, zoom: 1 },
     tint: "#000000",
     tintAlpha: 0,
@@ -328,13 +325,12 @@ export function newVariant(layout: Layout, kit: CardKit): VariantDesign {
   };
 }
 
-/** The layouts a card type starts with: [normal, alt art]. */
-export function typeLayouts(type: CardType): [Layout, Layout] {
-  return type === "hero" || type === "trinket" ? ["showcase", "showcase"] : ["classic", "full"];
+/** The layout a card type starts with. */
+export function typeLayout(type: CardType): Layout {
+  return type === "hero" || type === "trinket" ? "showcase" : "classic";
 }
 
 export function newDesign(kit: CardKit, type: CardType = "minion"): CardDesign {
-  const [normal, alt] = typeLayouts(type);
   return {
     type,
     name: "",
@@ -346,7 +342,7 @@ export function newDesign(kit: CardKit, type: CardType = "minion"): CardDesign {
     attack: "",
     health: "",
     duration: "",
-    variants: { normal: newVariant(normal, kit), alt: newVariant(alt, kit) },
+    style: newStyle(typeLayout(type), kit),
   };
 }
 
@@ -380,7 +376,20 @@ export function frameColors(design: Pick<CardDesign, "elements" | "custom">, kit
 }
 
 /** A file name for the card's image. */
-export function fileNameFor(name: string, variant: VariantId) {
-  const base = name.trim().replace(/[^\w-]+/g, "_").replace(/^_+|_+$/g, "") || "card";
-  return `${base}${variant === "alt" ? "_alt" : ""}`;
+export function fileNameFor(name: string) {
+  return name.trim().replace(/[^\w-]+/g, "_").replace(/^_+|_+$/g, "") || "card";
+}
+
+/** A saved design in the current shape. Older drafts had a normal and an alt art version; the normal one is kept. */
+export function upgradeDesign(saved: unknown): CardDesign | null {
+  if (!saved || typeof saved !== "object") return null;
+  const d = saved as CardDesign & { variants?: { normal?: CardStyle & { name?: string } } };
+  if (d.style) return d;
+  const old = d.variants?.normal;
+  if (!old) return null;
+  const style: CardStyle & { name?: string } = { ...old };
+  delete style.name;
+  const rest: typeof d = { ...d };
+  delete rest.variants;
+  return { ...rest, style };
 }
