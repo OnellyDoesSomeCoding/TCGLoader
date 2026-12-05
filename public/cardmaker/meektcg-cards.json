@@ -1,0 +1,1083 @@
+{
+  "format": "tcgloader-cards",
+  "version": 1,
+  "cards": [
+    {
+      "type": "hero",
+      "name": "Snotty the Anteater",
+      "elements": ["Clay", "Ember"],
+      "stats": { "posture": 30 },
+      "rules": [
+        "[Immense Intelligence] Player may pick to shuffle their hand into the deck and redraw on the first turn of a cycle",
+        "{red:(Works once per Cycle)}",
+        "[Hunter's Instinct] Player may kill one card with {darkred:“Ant”} in its name, gain 1 extra nutrients and 3 posture {red:(Works once per turn)}"
+      ],
+      "style": { "textPosition": 0.91 },
+      "picture": "snotty.png"
+    },
+    {
+      "type": "trinket",
+      "name": "Crazy Straws",
+      "elements": ["Clay", "Iron"],
+      "rules": [
+        "[Gigantic Slurp] You may pick one card from the board if it's your card, bring it up onto your hand, if it's on the enemy side, roll a {yellow:d6}, if you get {yellow:6}, bring it up onto your hand (Works once per turn)",
+        "[Hurricane Blow] Once per cycle, you may roll a {yellow:d4} on all your opponent's cards, for all cards that got {yellow:4}, bring it up to the opponent's hand"
+      ],
+      "style": { "textPosition": 0.91 },
+      "picture": "crazy_straws.png"
+    },
+    {
+      "type": "minion",
+      "name": "Red Ant",
+      "elements": ["Ember"],
+      "cost": { "sun": 1 },
+      "stats": { "attack": 3, "health": 1 },
+      "rules": "[Fiery] Every instance of attacks caused by this card, inflict receiver with Burning status for 2 turns",
+      "style": { "layout": "full", "textPosition": 0.75 },
+      "picture": "red_ant_alt.png"
+    },
+    {
+      "type": "minion",
+      "name": "The Ant Queen",
+      "elements": ["Clay"],
+      "cost": { "sun": 4 },
+      "stats": { "attack": 1, "health": 1 },
+      "rules": [
+        "[Juggernaut] For every card with {darkred:“Ant”} in its name, this card gains +1 Attack and +2 Health",
+        "[Leadership] If this card is awake and is on the board, all card with {darkred:“Ant”} in its name that costs 3 sunlights or over has their cost reduced by 1 sunlight"
+      ],
+      "style": { "layout": "full", "textPosition": 0.84, "nameFont": "Luckiest Guy", "nameColor": "#2a8fd0", "nameOutline": {"color": "#ffffff", "width": 5} },
+      "picture": "the_ant_queen.png"
+    },
+    {
+      "type": "domain",
+      "name": "Primal Sandstorm",
+      "elements": ["Clay"],
+      "cost": { "sun": 3 },
+      "duration": 3,
+      "rules": [
+        "[Dusty] If a card without Clay tries to attack, flip a coin, it may attack successfully if the coin land on {red:Head} (Applies to both sides)",
+        "[Delayed] This card will activate on the opponent's upcoming turn"
+      ],
+      "style": { "layout": "full", "textPosition": 0.83 },
+      "picture": "primal_sandstorm_alt.png"
+    },
+    {
+      "type": "edict",
+      "name": "Landslide",
+      "elements": ["Clay"],
+      "cost": { "sun": 2 },
+      "rules": "deal that 3 damage to all cards on field, deals an additional 2 damage to cards with Flora typing",
+      "style": { "layout": "full", "textPosition": 0.79, "blur": 8 },
+      "picture": "landslide_alt.png"
+    },
+    {
+      "type": "edict",
+      "name": "Sugar Cubes",
+      "elements": ["Flora"],
+      "cost": { "sun": 3 },
+      "rules": "Heal all of your cards by 2 Health",
+      "style": { "layout": "full", "textPosition": 0.7 },
+      "picture": "sugar_cubes_alt.png"
+    },
+    {
+      "type": "minion",
+      "name": "Armadillo",
+      "elements": ["Clay"],
+      "cost": { "sun": 2 },
+      "stats": { "attack": 0, "health": 3 },
+      "rules": "[Bulwark] Can resist 1 instance of damage",
+      "frameColors": { "left": ["#a3a6ad", "#e8eff2"], "right": ["#a3a6ad", "#e8eff2"], "edge": "#e8eff2" },
+      "picture": "armadillo.png"
+    },
+    {
+      "type": "minion",
+      "name": "Anteater",
+      "elements": ["Clay"],
+      "cost": { "sun": 3 },
+      "stats": { "attack": 2, "health": 3 },
+      "rules": [
+        "[Feast] If this card kills another card, this card gains +3 Health",
+        "[Rebellious] If this card is awake, it may choose to attack any cards, including teammates {red:(Not immune to [Taunting])}",
+        "[Predator] This card deals x2 Damage to cards with {darkred:“Ant”} in its name"
+      ],
+      "picture": "anteater.png"
+    },
+    {
+      "type": "edict",
+      "name": "Clay Baked",
+      "elements": ["Clay", "Ember"],
+      "cost": { "sun": 4 },
+      "rules": "Select a card to put to sleep, it gains +3 Health [Bounty]",
+      "picture": "clay_baked.png"
+    },
+    {
+      "type": "domain",
+      "name": "Harsh Sunlight",
+      "elements": ["Ember"],
+      "cost": { "sun": 3 },
+      "duration": "C",
+      "rules": [
+        "[Drought] Cards with Flora typing loses -1 Attack and cards with Ember typing gains +2 attack",
+        "[Morning Sun] Cards with Ember typing gains [Wakeful] and [Unstoppable]",
+        "{black:(Applies to both sides)}"
+      ],
+      "picture": "harsh_sunlight.png"
+    },
+    {
+      "type": "hero",
+      "name": "Meruem, The Ant King",
+      "elements": ["Iron", "Clay"],
+      "stats": { "attack": 6, "posture": 30 },
+      "rules": [
+        "[Battlefront] The player is instantly summoned onto the field and sleep for 4 turns, the player also act as a summon",
+        "[Glimpse of Peace] Loses -1 Attack if this card kills a card {red:(Reset every cycle)}",
+        "[Adaptability] When awakened, pick one present typing on the field, this card receives -1 Attack from that typing"
+      ],
+      "style": { "nameColor": "#9acd68", "nameOutline": {"color": "#111111", "width": 5}, "textPosition": 0.87 },
+      "picture": "meruem.png"
+    },
+    {
+      "type": "hero",
+      "name": "Monarch Of Ants",
+      "elements": ["Gloom", "Ember"],
+      "stats": { "attack": 2, "posture": 50 },
+      "rules": [
+        "[Patriarchy] This deck may not contain cards with {#3d8fd1:“Queen”} in its name",
+        "[Battlefront] The player is instantly summoned onto the field and sleep for 2 turns, the player also act as a summon",
+        "[Feast] If the player kills a card, this card gains +1 attack (Reset every cycle)"
+      ],
+      "style": { "nameFont": "DM Serif Display", "nameColor": "#1f5fbf", "textPosition": 0.87 },
+      "picture": "monarch_of_ants.png"
+    },
+    {
+      "type": "edict",
+      "name": "Clay Baked",
+      "elements": ["Clay", "Ember"],
+      "cost": { "sun": 4 },
+      "rules": "Select a card to put to sleep, it gains +3 Health [Bounty]",
+      "style": { "layout": "full", "textPosition": 0.75 },
+      "picture": "clay_baked_alt.png"
+    },
+    {
+      "type": "domain",
+      "name": "Harsh Sunlight",
+      "elements": ["Ember"],
+      "cost": { "sun": 3 },
+      "duration": "C",
+      "rules": [
+        "[Drought] Cards with Flora typing loses -1 Attack and cards with Ember typing gains +2 attack",
+        "[Morning Sun] Cards with Ember typing gains [Wakeful] and [Unstoppable]",
+        "{black:(Applies to both sides)}"
+      ],
+      "style": { "layout": "full", "textPosition": 0.87, "nameFont": "Lobster", "nameColor": "#e8331c", "nameOutline": {"color": "#ffffff", "width": 5}, "border": "#e0b20c" },
+      "picture": "harsh_sunlight_alt.png"
+    },
+    {
+      "type": "edict",
+      "name": "Moss Garden",
+      "elements": ["Flora"],
+      "cost": { "sun": 4 },
+      "rules": "Select up to 3 cards, give them the Flora typing",
+      "style": { "layout": "full", "textPosition": 0.71, "border": "#76ad69" },
+      "picture": "moss_garden_alt.png"
+    },
+    {
+      "type": "minion",
+      "name": "Door Ant",
+      "elements": ["Clay"],
+      "cost": { "sun": 3 },
+      "stats": { "attack": 2, "health": 4 },
+      "rules": "[Taunting] Attackers may only target this card while it is present",
+      "picture": "door_ant.png"
+    },
+    {
+      "type": "minion",
+      "name": "Red Ant",
+      "elements": ["Ember"],
+      "cost": { "sun": 1 },
+      "stats": { "attack": 3, "health": 1 },
+      "rules": "[Fiery] Every instance of attacks caused by this card, inflict receiver with Burning status for 2 turns",
+      "picture": "red_ant.png"
+    },
+    {
+      "type": "minion",
+      "name": "Bulldog Ant",
+      "elements": ["Clay"],
+      "cost": { "sun": 3 },
+      "stats": { "attack": 4, "health": 1 },
+      "rules": "[Wakeful] This unit doesn't sleep upon summon",
+      "picture": "bulldog_ant.png"
+    },
+    {
+      "type": "minion",
+      "name": "Army Ant",
+      "elements": ["Clay", "Ember"],
+      "cost": { "sun": 3 },
+      "stats": { "attack": 1, "health": 3 },
+      "rules": [
+        "[Swarm] If there are 3 or more cards with {darkred:“Ant”} in its name, card containing {darkred:“Ant”} in its name gain +2 Health",
+        "[Swarm] If there are 2 or more of this card on the board, every card under the same name gains +2 Attack"
+      ],
+      "picture": "army_ant.png"
+    },
+    {
+      "type": "minion",
+      "name": "Bullet Ant",
+      "elements": ["Iron", "Ember"],
+      "cost": { "sun": 3 },
+      "stats": { "attack": 2, "health": 2 },
+      "rules": [
+        "[Super Effective] Every instance of damage this card does, it does x2 Damage to Flora enemies",
+        "[Spiky] Thorn this card's Damage back to the attacker"
+      ],
+      "frameColors": { "left": ["#e8eff2", "#a3a6ad"], "edge": "#a3a6ad" },
+      "picture": "bullet_ant.png"
+    },
+    {
+      "type": "minion",
+      "name": "Jack Jumper Ant",
+      "elements": ["Clay", "Ember"],
+      "cost": { "sun": 2 },
+      "stats": { "attack": 1, "health": 3 },
+      "rules": [
+        "[Snipe] This card ignores [Taunting]",
+        "[Venomous] Every instance of attacks caused by this card, inflict receiver with Poison status for 2 turns"
+      ],
+      "picture": "jack_jumper_ant.png"
+    },
+    {
+      "type": "minion",
+      "name": "Proboscis Monkey",
+      "elements": ["Ember"],
+      "cost": { "sun": 3 },
+      "stats": { "attack": 1, "health": 4 },
+      "rules": "[Jolly] Every card on your side of the board that has Ember typing gains +1 Attack and +1 Health",
+      "picture": "proboscis_monkey.png"
+    },
+    {
+      "type": "minion",
+      "name": "Anthill",
+      "elements": ["Clay"],
+      "cost": { "sun": 2 },
+      "stats": { "attack": 0, "health": 3 },
+      "rules": [
+        "[Pacifist] This card cannot attack",
+        "[Anthill] For each health lost, draw 1 card, if the card has {darkred:“Ant”} in its name, instantly places it onto the board"
+      ],
+      "picture": "anthill.png"
+    },
+    {
+      "type": "minion",
+      "name": "Ant Queen",
+      "elements": ["Clay"],
+      "cost": { "sun": 4 },
+      "stats": { "attack": 1, "health": 1 },
+      "rules": [
+        "[Juggernaut] For every card with {darkred:“Ant”} in its name, this card gains +1 Attack and +2 Health",
+        "[Leadership] If this card is awake and is on the board, all card with {darkred:“Ant”} in its name that costs 3 sunlights or over has their cost reduced by 1 sunlight"
+      ],
+      "picture": "ant_queen.png"
+    },
+    {
+      "type": "domain",
+      "name": "Steel Kingdom",
+      "elements": ["Ember", "Iron"],
+      "cost": { "sun": 6 },
+      "duration": 3,
+      "rules": [
+        "[Steelcasted] Every cards with Ember, Clay and Iron typing gains +2 Attack and +3 Health (Applies to both sides)",
+        "[Obstructed] Players may not place any summons until the end of the domain's duration"
+      ],
+      "frameColors": { "left": ["#e8eff2", "#a3a6ad"], "right": ["#f3763e", "#963e15"], "edge": "#a3a6ad" },
+      "picture": "steel_kingdom.png"
+    },
+    {
+      "type": "domain",
+      "name": "Primal Sandstorm",
+      "elements": ["Clay"],
+      "cost": { "sun": 3 },
+      "duration": 3,
+      "rules": [
+        "[Dusty] If a card without Clay tries to attack, flip a coin, it may attack successfully if the coin land on {red:Head} (Applies to both sides)",
+        "[Delayed] This card will activate on the opponent's upcoming turn"
+      ],
+      "picture": "primal_sandstorm.png"
+    },
+    {
+      "type": "edict",
+      "name": "Landslide",
+      "elements": ["Clay"],
+      "cost": { "sun": 2 },
+      "rules": "deal that 3 damage to all cards on field, deals an additional 2 damage to cards with Flora typing",
+      "picture": "landslide.png"
+    },
+    {
+      "type": "edict",
+      "name": "Moss Garden",
+      "elements": ["Flora"],
+      "cost": { "sun": 4 },
+      "rules": "Select up to 3 cards, give them the Flora typing",
+      "picture": "moss_garden.png"
+    },
+    {
+      "type": "edict",
+      "name": "Energy Conversion",
+      "cost": { "sun": 0 },
+      "rules": "Convert up to 2 sunlight into nutrients, or up to 2 nutrients into sunlight",
+      "picture": "energy_conversion.png"
+    },
+    {
+      "type": "edict",
+      "name": "Petrification",
+      "elements": ["Iron"],
+      "cost": { "sun": 2 },
+      "rules": "Select one card, it gains [Bulwark]",
+      "picture": "petrification.png"
+    },
+    {
+      "type": "edict",
+      "name": "Sugar Cubes",
+      "elements": ["Flora"],
+      "cost": { "sun": 3 },
+      "rules": "Heal all of your cards by 2 Health",
+      "picture": "sugar_cubes.png"
+    },
+    {
+      "type": "trinket",
+      "name": "Grasp of Myck",
+      "elements": ["Gloom"],
+      "rules": [
+        "[Hand of the Fallen] Spend all your nutrients and draw a card for each nutrients spent, discard any card without Flora typing (Works once per cycle)",
+        "[There are no gods] If you draw a card with Flora typing, replace it with Gloom typing, the card loses -1 Health if it has more than 1 Health"
+      ],
+      "style": { "nameColor": "#d6b1dc", "nameOutline": {"color": "#111111", "width": 5}, "textPosition": 0.93 },
+      "picture": "grasp_of_myck.png"
+    },
+    {
+      "type": "edict",
+      "name": "Vicious Intent",
+      "elements": ["Gloom"],
+      "cost": { "sun": 3 },
+      "rules": "Select one card, it gains [Taunting]",
+      "style": { "layout": "full", "textPosition": 0.75, "border": "#666666" },
+      "picture": "vicious_intent_alt.png"
+    },
+    {
+      "type": "minion",
+      "name": "Black Cat",
+      "elements": ["Gloom"],
+      "cost": { "sun": 3 },
+      "stats": { "attack": 1, "health": 4 },
+      "rules": [
+        "[Bad Luck] Any coin flips done while this card is awake and on board will fail",
+        "[Scaredy] Upon taking 3 instances of damage, the card will be removed and instantly put in the drop pile"
+      ],
+      "style": { "layout": "full", "textPosition": 0.86, "nameColor": "#7a1010", "border": "#000000" },
+      "picture": "black_cat_alt.png"
+    },
+    {
+      "type": "edict",
+      "name": "Doom & Gloom",
+      "elements": ["Gloom"],
+      "cost": { "sun": 2 },
+      "rules": "Every cards currently awake on field lose -1 Attack for 3 turns, cards with Gloom typing is immune to this effect",
+      "style": { "layout": "full", "textPosition": 0.77, "border": "#8b5694" },
+      "picture": "doom_and_gloom_alt.png"
+    },
+    {
+      "type": "minion",
+      "name": "Violet Webcap",
+      "elements": ["Gloom"],
+      "cost": { "sun": 1 },
+      "stats": { "attack": 0, "health": 2 },
+      "rules": [
+        "[Scavenger] At the start of your turn, if this card is on the field, gain 1 nutrient",
+        "[Evolution] Gains +2 Health for each nutrients attached",
+        "[Pacifist] This card cannot attack"
+      ],
+      "picture": "violet_webcap.png"
+    },
+    {
+      "type": "minion",
+      "name": "Fly Agaric",
+      "elements": ["Gloom"],
+      "cost": { "sun": 2 },
+      "stats": { "attack": 0, "health": 1 },
+      "rules": [
+        "[Venomous] Every instance of attacks caused by this card, inflict receiver with Poison status for 2 turns",
+        "[Spiky] Thorn 1 Damage back to the attacker",
+        "[Evolution] Gains +2 Health for each nutrients attached"
+      ],
+      "picture": "fly_agaric.png"
+    },
+    {
+      "type": "minion",
+      "name": "Egyptian Vulture",
+      "elements": ["Gloom"],
+      "cost": { "sun": 3, "nutrients": 2 },
+      "stats": { "attack": 1, "health": 5 },
+      "rules": [
+        "[Feast] If any card dies while this card is awake and on board, this card gains +1 attack and +2 health",
+        "[Rebellious] If this card is awake, it may choose to attack any cards, including teammates {red:(Not immune to [Taunting])}"
+      ],
+      "picture": "egyptian_vulture.png"
+    },
+    {
+      "type": "minion",
+      "name": "Archerfish",
+      "elements": ["Dew"],
+      "cost": { "sun": 2 },
+      "stats": { "attack": 4, "health": 1 },
+      "rules": [
+        "[Snipe] This card ignores [Taunting]",
+        "[Hunter] Gain 1 extra nutrient if this card kills another card"
+      ],
+      "picture": "archerfish.png"
+    },
+    {
+      "type": "minion",
+      "name": "Snapjaw Turtle",
+      "elements": ["Gloom", "Dew"],
+      "cost": { "sun": 4 },
+      "stats": { "attack": 0, "health": 7 },
+      "rules": [
+        "[Spiky] Thorn 2 Damage back to the attacker",
+        "[Evolution] This card gains +1 Attack per nutrition attached"
+      ],
+      "picture": "snapjaw_turtle.png"
+    },
+    {
+      "type": "minion",
+      "name": "Victoria Boliviana",
+      "elements": ["Flora", "Dew"],
+      "cost": { "sun": 4 },
+      "stats": { "attack": 0, "health": 7 },
+      "rules": [
+        "[Potential] Attach 2 Nutrients to this card to give it [Taunting]",
+        "[Taunting] Attackers may only target this card while it is present"
+      ],
+      "picture": "victoria_boliviana.png"
+    },
+    {
+      "type": "minion",
+      "name": "Town rats",
+      "elements": ["Gloom"],
+      "cost": { "sun": 2 },
+      "stats": { "attack": 2, "health": 3 },
+      "rules": [
+        "[Swarm] This card attacks an additional time for each copy on board and awake",
+        "[Scaredy] Upon taking 2 instances of damage, the card will be removed and instantly put in the drop pile"
+      ],
+      "picture": "town_rats.png"
+    },
+    {
+      "type": "minion",
+      "name": "Carrion Flower",
+      "elements": ["Gloom", "Flora"],
+      "cost": { "sun": 4 },
+      "stats": { "attack": 0, "health": 3 },
+      "rules": [
+        "[Smelly] Upon awake, choose 1 summon, it loses -2 attack",
+        "[Evolution] Reactivate [Smelly] for every 2 nutrients you attach"
+      ],
+      "picture": "carrion_flower.png"
+    },
+    {
+      "type": "edict",
+      "name": "Vicious Intent",
+      "elements": ["Gloom"],
+      "cost": { "sun": 3 },
+      "rules": "Select one card, it gains [Taunting]",
+      "picture": "vicious_intent.png"
+    },
+    {
+      "type": "edict",
+      "name": "Bury",
+      "elements": ["Gloom", "Flora"],
+      "cost": { "sun": "X-1" },
+      "rules": "{red:This card can be used at anytime}, if any cards dies (Including your enemy's), you may put a summon in its place from your hand, the cost is the card's original cost - 1, If the card is a plant or fungi, that card also wakes up upon summon",
+      "picture": "bury.png"
+    },
+    {
+      "type": "edict",
+      "name": "Fungal Colony",
+      "elements": ["Gloom"],
+      "cost": { "sun": 3 },
+      "rules": [
+        "Find the first Fungi card in your deck and put it onto the field",
+        "",
+        "If there are no Fungi cards inside your draw pile, you may gain 2 nutrients instead"
+      ],
+      "picture": "fungal_colony.png"
+    },
+    {
+      "type": "edict",
+      "name": "Decompost",
+      "elements": ["Gloom", "Dew"],
+      "cost": { "sun": 2 },
+      "rules": "Kill 1 card on your side of board, gain 1 extra nutrients upon their death, gain 1 more extra nutrients if the card has Flora or Gloom typing",
+      "picture": "decompost.png"
+    },
+    {
+      "type": "edict",
+      "name": "Doom & Gloom",
+      "elements": ["Gloom"],
+      "cost": { "sun": 2 },
+      "rules": "Every cards currently awake on field lose -1 Attack for 3 turns, cards with Gloom typing is immune to this effect",
+      "picture": "doom_and_gloom.png"
+    },
+    {
+      "type": "edict",
+      "name": "Gravedigging",
+      "elements": ["Gloom", "Flora"],
+      "cost": { "sun": 2 },
+      "rules": "Draw 3 cards, for each card with {black:Gloom} typing, add it to your hand, rest of the draw cards are discarded into drop pile",
+      "picture": "gravedigging.png"
+    },
+    {
+      "type": "edict",
+      "name": "Survival of the Fittest",
+      "cost": { "sun": 1 },
+      "rules": "Find the first 2 cards with [Evolution], select one and draw it onto your hand",
+      "picture": "survival_of_the_fittest.png"
+    },
+    {
+      "type": "domain",
+      "name": "Starry Night",
+      "elements": ["Gloom"],
+      "cost": { "sun": 1 },
+      "duration": 2,
+      "rules": [
+        "[Night] Cards {darkred:without} Gloom typing gains +2 Attacks and +2 Health but are put to sleep (Applies to both sides)",
+        "[Starry] Cards with Gloom typing gains [Wakeful] and [Unstoppable] (Applies to both sides)"
+      ],
+      "picture": "starry_night.png"
+    },
+    {
+      "type": "domain",
+      "name": "Rainy Day",
+      "elements": ["Dew"],
+      "cost": { "sun": 1 },
+      "duration": 2,
+      "rules": [
+        "[Nutritious] For every turn, all of your Plant and fungi cards gain +2 Health and gains [Wakeful], this applies for newly placed cards as well",
+        "[Soggy] For all cards without Dew and Flora typings, They loses -2 Attack",
+        "(Applies to both sides)"
+      ],
+      "picture": "rainy_day.png"
+    },
+    {
+      "type": "minion",
+      "name": "Egyptian Vulture",
+      "elements": ["Gloom"],
+      "cost": { "sun": 3, "nutrients": 2 },
+      "stats": { "attack": 1, "health": 5 },
+      "rules": [
+        "[Feast] If any card dies while this card is awake and on board, this card gains +1 attack and +2 health",
+        "[Rebellious] If this card is awake, it may choose to attack any cards, including teammates {red:(Not immune to [Taunting])}"
+      ],
+      "style": { "layout": "full", "textPosition": 0.83 },
+      "picture": "egyptian_vulture_alt.png"
+    },
+    {
+      "type": "minion",
+      "name": "Archerfish",
+      "elements": ["Dew"],
+      "cost": { "sun": 2 },
+      "stats": { "attack": 4, "health": 1 },
+      "rules": [
+        "[Snipe] This card ignores [Taunting]",
+        "[Hunter] Gain 1 extra nutrient if this card kills another card"
+      ],
+      "style": { "layout": "full", "textPosition": 0.69 },
+      "picture": "archerfish_alt.png"
+    },
+    {
+      "type": "minion",
+      "name": "The Rat King",
+      "elements": ["Gloom"],
+      "cost": { "sun": 5, "nutrients": 2 },
+      "stats": { "attack": 1, "health": 5 },
+      "rules": [
+        "[Mournful] For each dead cards (Including enemies) in this cycle, attack an additional time",
+        "[Evolution] Attack an additional time per nutrition attached"
+      ],
+      "style": { "layout": "full", "textPosition": 0.78, "nameFont": "Chewy", "nameColor": "#cc0000", "nameOutline": {"color": "#ffffff", "width": 5} },
+      "picture": "the_rat_king.png"
+    },
+    {
+      "type": "domain",
+      "name": "Starry Night",
+      "elements": ["Gloom"],
+      "cost": { "sun": 1 },
+      "duration": 2,
+      "rules": [
+        "[Night] Cards {darkred:without} Gloom typing gains +2 Attacks and +2 Health but are put to sleep (Applies to both sides)",
+        "[Starry] Cards with Gloom typing gains [Wakeful] and [Unstoppable] (Applies to both sides)"
+      ],
+      "style": { "layout": "full", "textPosition": 0.83 },
+      "picture": "starry_night_alt.png"
+    },
+    {
+      "type": "domain",
+      "name": "Rainy Day",
+      "elements": ["Dew"],
+      "cost": { "sun": 1 },
+      "duration": 2,
+      "rules": [
+        "[Nutritious] For every turn, all of your Plant and fungi cards gain +2 Health and gains [Wakeful], this applies for newly placed cards as well",
+        "[Soggy] For all cards without Dew and Flora typings, They loses -2 Attack",
+        "(Applies to both sides)"
+      ],
+      "style": { "layout": "full", "textPosition": 0.87 },
+      "picture": "rainy_day_alt.png"
+    },
+    {
+      "type": "edict",
+      "name": "Bury",
+      "elements": ["Gloom", "Flora"],
+      "cost": { "sun": "X-1" },
+      "rules": "{red:This card can be used at anytime}, if any cards dies (Including your enemy's), you may put a summon in its place from your hand, the cost is the card's original cost - 1, If the card is a plant or fungi, that card also wakes up upon summon",
+      "style": { "layout": "full", "textPosition": 0.83, "blur": 8 },
+      "picture": "bury_alt.png"
+    },
+    {
+      "type": "hero",
+      "name": "Remains Of Myck",
+      "elements": ["Gloom", "Flora"],
+      "stats": { "posture": 25 },
+      "rules": [
+        "[Colony of Gloom] Player gains 1 extra nutrient if their card dies while possessing Gloom typing",
+        "[Overgrown] Removes player's hard cap on nutrients, player may also trade 5 nutrients for 1 sunlight on their turn"
+      ],
+      "style": { "nameFont": "DM Serif Display", "textPosition": 0.86 },
+      "picture": "remains_of_myck.png"
+    },
+    {
+      "type": "trinket",
+      "name": "Suspicious Cauldron",
+      "elements": ["Gloom", "Dew"],
+      "rules": [
+        "[Brewing Potential] Once per cycle, you may choose to {red:destroy} one of your fungi or plant card, select 1 passive from from the cards to give to any other card on board for the rest of the game {red:(You may not gain nutrient from kills this way, only available once per cycle)}",
+        "[Chef Kiss] Once per turn, you may spend 4 nutrients and gain 5 Player Posture"
+      ],
+      "style": { "nameFont": "DM Serif Display", "textPosition": 0.92 },
+      "picture": "suspicious_cauldron.png"
+    },
+    {
+      "type": "minion",
+      "name": "Mudskipper",
+      "elements": ["Clay", "Dew"],
+      "cost": { "sun": 2 },
+      "stats": { "attack": 1, "health": 3 },
+      "rules": "[Jolting] When this card is attacked, flip a coin, this card will only take damage if the coin land on {red:Head}",
+      "picture": "mudskipper.png"
+    },
+    {
+      "type": "minion",
+      "name": "Black Cat",
+      "elements": ["Gloom"],
+      "cost": { "sun": 3 },
+      "stats": { "attack": 1, "health": 4 },
+      "rules": [
+        "[Bad Luck] Any coin flips done while this card is awake and on board will fail",
+        "[Scaredy] Upon taking 3 instances of damage, the card will be removed and instantly put in the drop pile"
+      ],
+      "picture": "black_cat.png"
+    },
+    {
+      "type": "minion",
+      "name": "Blue Mycena",
+      "elements": ["Gloom", "Dew"],
+      "cost": { "sun": 2 },
+      "stats": { "attack": 0, "health": 3 },
+      "rules": [
+        "[Taunting] Attackers may only target this card while it is present",
+        "[Evolution] This card gains +1 Health for every 2 nutritions attached"
+      ],
+      "picture": "blue_mycena.png"
+    },
+    {
+      "type": "edict",
+      "name": "Leakage",
+      "elements": ["Gloom", "Dew"],
+      "cost": { "sun": 5 },
+      "rules": "For every cards with {lavender:“Rat”} in its name, place it onto the field",
+      "picture": "leakage.png"
+    },
+    {
+      "type": "edict",
+      "name": "Contaminate",
+      "elements": ["Gloom"],
+      "cost": { "sun": 4 },
+      "rules": "Every cards on the field without the Gloom typing loses -1 Attack",
+      "picture": "contaminate.png"
+    },
+    {
+      "type": "hero",
+      "name": "Mark, The Cruel Fisher",
+      "elements": ["Dew"],
+      "stats": { "posture": 35 },
+      "rules": [
+        "[Tyrant of the Sea] Cards with Dew typing costs +1 sunlight (Capped at 6) and gains +1 Attack and +2 Health",
+        "[Expertise] Player may spend 3 nutrient to pull an enemy's cards on their hand into your's (Works twice per cycle)"
+      ],
+      "style": { "nameColor": "#5bc8f0", "nameOutline": {"color": "#0b3d91", "width": 5}, "textPosition": 0.86 },
+      "picture": "mark_the_cruel_fisher.png"
+    },
+    {
+      "type": "minion",
+      "name": "Green Tiger Beetle",
+      "elements": ["Flora"],
+      "cost": { "sun": 1 },
+      "stats": { "attack": 1, "health": 2 },
+      "rules": [
+        "[Swarm] If there are 2 or more of this card on the board, every card under the same name gains +2 Attack",
+        "[Bulwark] Can resist 1 instance of damage"
+      ],
+      "picture": "green_tiger_beetle.png"
+    },
+    {
+      "type": "minion",
+      "name": "Golden Tortoise Beetle",
+      "elements": ["Lume"],
+      "cost": { "sun": 3 },
+      "stats": { "attack": 1, "health": 5 },
+      "rules": [
+        "[Prosper] If this card is on the board and awake, gain +1 Sunlight at the start of your turn",
+        "[Bounty] If this minion dies, give its ender +1 Sunlight"
+      ],
+      "picture": "golden_tortoise_beetle.png"
+    },
+    {
+      "type": "minion",
+      "name": "Sunbird",
+      "elements": ["Ember"],
+      "cost": { "sun": 3 },
+      "stats": { "attack": 1, "health": 2 },
+      "rules": "[Sunlit] Attacks an additional for every sunlight the player has on summon, caps at 3 sunlight",
+      "picture": "sunbird.png"
+    },
+    {
+      "type": "minion",
+      "name": "Rhinoceros Beetle",
+      "elements": ["Flora"],
+      "cost": { "sun": 3 },
+      "stats": { "attack": 3, "health": 2 },
+      "rules": "[Wakeful] This unit doesn't sleep upon summon",
+      "picture": "rhinoceros_beetle.png"
+    },
+    {
+      "type": "minion",
+      "name": "Sunflower Beetle",
+      "elements": ["Lume", "Flora"],
+      "cost": { "sun": 1 },
+      "stats": { "attack": 0, "health": 4 },
+      "rules": "[Home Turf] If the field contains a [Sunflower] or [Sunflower field] domain is active, and this unit is active, gain +1 Sunlight at the start of your turn",
+      "frameColors": { "left": ["#cba640", "#fefefc"], "edge": "#fefefc" },
+      "picture": "sunflower_beetle.png"
+    },
+    {
+      "type": "minion",
+      "name": "Sunflower",
+      "elements": ["Lume", "Flora"],
+      "cost": { "sun": 1 },
+      "stats": { "attack": 0, "health": 2 },
+      "rules": "[Prosper] If this card is on the board and awake, gain +1 Sunlight at the start of your turn",
+      "frameColors": { "left": ["#cba640", "#fefefc"], "edge": "#fefefc" },
+      "picture": "sunflower.png"
+    },
+    {
+      "type": "domain",
+      "name": "Sunflower Field",
+      "elements": ["Lume", "Flora"],
+      "cost": { "sun": 4 },
+      "duration": 3,
+      "rules": [
+        "[Home Turf] If the field contains a [Sunflower], gain +1 Sunlight at the start of your turn for each copy that is present and awake",
+        "[Home Turf] For all Ember and Lume summons, They gain [Wakeful] and [Unstoppable] (Applies to both sides)"
+      ],
+      "frameColors": { "left": ["#cba640", "#fefefc"], "edge": "#fefefc" },
+      "picture": "sunflower_field.png"
+    },
+    {
+      "type": "minion",
+      "name": "Sun Glass Frog",
+      "elements": ["Ember", "Flora"],
+      "cost": { "sun": 2 },
+      "stats": { "attack": 1, "health": 1 },
+      "rules": [
+        "[Taunting] Attackers may only target this card while it is present",
+        "[Sunlit] Gain +1 Health for every 2 sunlight the player has"
+      ],
+      "frameColors": { "left": ["#963e15", "#f3763e"], "edge": "#f3763e" },
+      "picture": "sun_glass_frog.png"
+    },
+    {
+      "type": "minion",
+      "name": "Indian Chameleon",
+      "elements": ["Flora"],
+      "cost": { "sun": 4 },
+      "stats": { "attack": 4, "health": 2 },
+      "rules": "[Camouflage] Upon awaken, select 1 type that is present on field, this card may now also possess that type",
+      "picture": "indian_chameleon.png"
+    },
+    {
+      "type": "minion",
+      "name": "Panther Chameleon",
+      "cost": { "sun": 6 },
+      "stats": { "attack": 2, "health": 7 },
+      "rules": [
+        "[Master of Disguise] This card gains a type from every attacker and every card that this card attacks",
+        "[Colorful] This card gains +1 Attack for every Type the card has"
+      ],
+      "picture": "panther_chameleon.png"
+    },
+    {
+      "type": "edict",
+      "name": "Trowel",
+      "elements": ["Flora"],
+      "cost": { "sun": "X+1", "nutrients": "X+1" },
+      "rules": "You may choose to kill one card which is asleep, a plant, or a fungi, also gain 1 Nutrient if complete. The cost of this card will be the target's cost + 1",
+      "picture": "trowel.png"
+    },
+    {
+      "type": "edict",
+      "name": "Natural Compost",
+      "elements": ["Flora"],
+      "cost": { "nutrients": 2 },
+      "rules": "{red:All} cards possessing Flora typing gains +1 Attack and +1 Health 2 turns",
+      "picture": "natural_compost.png"
+    },
+    {
+      "type": "edict",
+      "name": "Seed Vendor",
+      "elements": ["Lume", "Flora"],
+      "cost": { "sun": 2 },
+      "rules": [
+        "Find the first [Sunflower] card in your deck and put it onto the field",
+        "",
+        "If there are no [Sunflower] cards inside your draw pile, find the first [Sunflower Field] card in your deck and put it onto your hand"
+      ],
+      "frameColors": { "left": ["#cba640", "#fefefc"], "edge": "#fefefc" },
+      "picture": "seed_vendor.png"
+    },
+    {
+      "type": "edict",
+      "name": "Flamethrower",
+      "elements": ["Ember"],
+      "cost": { "sun": "X" },
+      "rules": "Pay any amount of sunlight and deal that amount of damage to all cards on field",
+      "picture": "flamethrower.png"
+    },
+    {
+      "type": "minion",
+      "name": "Green Tiger Beetle",
+      "elements": ["Flora"],
+      "cost": { "sun": 1 },
+      "stats": { "attack": 1, "health": 2 },
+      "rules": [
+        "[Swarm] If there are 2 or more of this card on the board, every card under the same name gains +2 Attack",
+        "[Bulwark] Can resist 1 instance of damage"
+      ],
+      "style": { "layout": "full", "textPosition": 0.84 },
+      "picture": "green_tiger_beetle_alt.png"
+    },
+    {
+      "type": "minion",
+      "name": "Golden Tortoise Beetle",
+      "elements": ["Lume"],
+      "cost": { "sun": 3 },
+      "stats": { "attack": 1, "health": 5 },
+      "rules": [
+        "[Prosper] If this card is on the board and awake, gain +1 Sunlight at the start of your turn",
+        "[Bounty] If this minion dies, give its ender +1 Sunlight"
+      ],
+      "style": { "layout": "full", "textPosition": 0.78 },
+      "picture": "golden_tortoise_beetle_alt.png"
+    },
+    {
+      "type": "minion",
+      "name": "Rhinoceros Beetle",
+      "elements": ["Flora"],
+      "cost": { "sun": 3 },
+      "stats": { "attack": 3, "health": 2 },
+      "rules": "[Wakeful] This unit doesn't sleep upon summon",
+      "style": { "layout": "full", "textPosition": 0.75 },
+      "picture": "rhinoceros_beetle_alt.png"
+    },
+    {
+      "type": "domain",
+      "name": "Sunflower Field",
+      "elements": ["Lume", "Flora"],
+      "cost": { "sun": 4 },
+      "duration": 3,
+      "rules": [
+        "[Home Turf] If the field contains a [Sunflower], gain +1 Sunlight at the start of your turn for each copy that is present and awake",
+        "[Home Turf] For all Ember and Lume summons, They gain [Wakeful] and [Unstoppable] (Applies to both sides)"
+      ],
+      "style": { "layout": "full", "textPosition": 0.85 },
+      "picture": "sunflower_field_alt.png"
+    },
+    {
+      "type": "minion",
+      "name": "Panther Chameleon",
+      "cost": { "sun": 6 },
+      "stats": { "attack": 2, "health": 7 },
+      "rules": [
+        "[Master of Disguise] This card gains a type from every attacker and every card that this card attacks",
+        "[Colorful] This card gains +1 Attack for every Type the card has"
+      ],
+      "style": { "layout": "full", "textPosition": 0.83, "nameColor": ["#f59d07", "#e5352b", "#9b59b6", "#3a8fd8"] },
+      "picture": "panther_chameleon_alt.png"
+    },
+    {
+      "type": "hero",
+      "name": "John the Kind Gardener",
+      "elements": ["Flora", "Lume"],
+      "stats": { "posture": 35 },
+      "rules": [
+        "[Gardening Expert] Player may spend 1 nutrient to instantly wake a card up, Card also gains +1 Attack and +1 Health if they possess Flora typing {red:(work once per card)}",
+        "[Expertise] Player may spend 1 nutrient and 1 sunlight to draw an extra card (Works twice per turn)"
+      ],
+      "style": { "nameFont": "Great Vibes", "nameColor": "#ffffff", "nameOutline": {"color": "#111111", "width": 5}, "textPosition": 0.87 },
+      "picture": "john_the_kind_gardener.png"
+    },
+    {
+      "type": "trinket",
+      "name": "John's Greenhouse",
+      "elements": ["Flora", "Ember"],
+      "rules": [
+        "Pick between 2 modes:",
+        "[Spring] Be shuffled into the deck, upon drawn, double the next 2 sunlight payouts",
+        "[Autumn] Act as a passive, upon killing a card with attached nutrients, gain the attached amount (Ignores cap)"
+      ],
+      "style": { "nameFont": "Great Vibes", "nameColor": "#ffffff", "nameOutline": {"color": "#111111", "width": 5}, "textPosition": 0.87 },
+      "picture": "john_s_greenhouse.png"
+    },
+    {
+      "type": "minion",
+      "name": "Bell Pepper",
+      "elements": ["Ember", "Flora"],
+      "cost": { "sun": 3 },
+      "stats": { "attack": 0, "health": 3 },
+      "rules": [
+        "[Exploding Corpse] If this card is killed, the attacker is inflicted with Burning status for 2 turns",
+        "[Agitating] All summons may target this card, including allies"
+      ],
+      "frameColors": { "left": ["#963e15", "#f3763e"], "edge": "#f3763e" },
+      "picture": "bell_pepper.png"
+    },
+    {
+      "type": "domain",
+      "name": "Corn Maze",
+      "elements": ["Lume", "Flora"],
+      "cost": { "sun": 1 },
+      "duration": "C",
+      "rules": [
+        "[Nutritious] all of your Plant and fungi cards gain +2 Health, +1 Attack and gains [Wakeful]",
+        "[Tangled] For all cards without {black:Lume} or {black:Flora} typing, they gain [Confused]",
+        "(Applies to both sides)"
+      ],
+      "frameColors": { "right": ["#fefefc", "#cba640"] },
+      "picture": "corn_maze.png"
+    },
+    {
+      "type": "edict",
+      "name": "Harvest Season",
+      "elements": ["Flora"],
+      "cost": { "sun": "X" },
+      "rules": "Pay a certain amount of sunlight, draw cards for each sunlight paid, if the card is a plant or fungi, summon it onto the board, they gain [Wakeful], shuffle the rest back into the deck",
+      "picture": "harvest_season.png"
+    },
+    {
+      "type": "minion",
+      "name": "Pumpkin",
+      "elements": ["Flora"],
+      "cost": { "sun": 4 },
+      "stats": { "attack": 0, "health": 2 },
+      "rules": [
+        "[Taunting] Attackers may only target this card while it is present",
+        "[Evolution] This card gains +1 Health per nutrition attached"
+      ],
+      "picture": "pumpkin.png"
+    },
+    {
+      "type": "minion",
+      "name": "Snake Plant",
+      "elements": ["Clay", "Flora"],
+      "cost": { "sun": 1 },
+      "stats": { "attack": 0, "health": 2 },
+      "rules": [
+        "[Scavenger] At the start of your turn, if this card is on the field, gain 1 nutrient",
+        "[Hardy] This card is immune to all domain effects"
+      ],
+      "picture": "snake_plant.png"
+    },
+    {
+      "type": "minion",
+      "name": "Cactus",
+      "elements": ["Clay", "Flora"],
+      "cost": { "sun": 5 },
+      "stats": { "attack": 1, "health": 4 },
+      "rules": [
+        "[Spiky] Thorn the card's Damage back to the attacker",
+        "[Taunting] Attackers may only target this card while it is present"
+      ],
+      "picture": "cactus.png"
+    },
+    {
+      "type": "hero",
+      "name": "The Wise Tree",
+      "elements": ["Flora"],
+      "stats": { "posture": 40 },
+      "rules": [
+        "[Enrooted] Player may spend 3 nutrients to grant a summon [Bulwark] (Works twice per cycle)",
+        "[Overgrown] Removes player's hard cap on nutrients, player may also trade 5 nutrients for 1 sunlight on their turn"
+      ],
+      "style": { "nameColor": "#ffffff", "nameOutline": {"color": "#111111", "width": 6}, "textPosition": 0.85 },
+      "picture": "the_wise_tree.png"
+    },
+    {
+      "type": "minion",
+      "name": "Ghost Pepper",
+      "elements": ["Ember", "Flora"],
+      "cost": { "sun": 3 },
+      "stats": { "attack": 0, "health": 3 },
+      "rules": [
+        "[Exploding Corpse] If this card is killed, the attacker is inflicted with Burning status for 2 turns",
+        "[Agitating] All summons may target this card, including allies"
+      ],
+      "style": { "layout": "full", "textPosition": 0.78, "border": "#000000" },
+      "picture": "ghost_pepper.png"
+    },
+    {
+      "type": "domain",
+      "name": "Corn Maze",
+      "elements": ["Lume", "Flora"],
+      "cost": { "sun": 1 },
+      "duration": "C",
+      "rules": [
+        "[Nutritious] all of your Plant and fungi cards gain +2 Health, +1 Attack and gains [Wakeful]",
+        "[Tangled] For all cards without {black:Lume} or {black:Flora} typing, they gain [Confused]",
+        "(Applies to both sides)"
+      ],
+      "style": { "layout": "full", "textPosition": 0.83, "border": "#e6d5a0" },
+      "picture": "corn_maze_alt.png"
+    },
+    {
+      "type": "minion",
+      "name": "Cactus",
+      "elements": ["Clay", "Flora"],
+      "cost": { "sun": 5 },
+      "stats": { "attack": 1, "health": 4 },
+      "rules": [
+        "[Spiky] Thorn the card's Damage back to the attacker",
+        "[Taunting] Attackers may only target this card while it is present"
+      ],
+      "style": { "layout": "full", "textPosition": 0.73, "border": "#000000" },
+      "picture": "cactus_alt.png"
+    }
+  ]
+}

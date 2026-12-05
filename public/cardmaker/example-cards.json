@@ -1,0 +1,141 @@
+{
+  "format": "tcgloader-cards",
+  "version": 1,
+  "cards": [
+    {
+      "type": "minion",
+      "name": "Snapjaw Turtle",
+      "elements": ["Gloom", "Dew"],
+      "cost": { "sun": 4 },
+      "stats": { "attack": 0, "health": 7 },
+      "rules": "[Spiky] Thorn 2 Damage back to the attacker\n[Evolution] This card gains +1 Attack per nutrition attached",
+      "picture": "snapjaw_turtle.png"
+    },
+    {
+      "type": "minion",
+      "name": "Egyptian Vulture",
+      "elements": ["Gloom"],
+      "cost": { "sun": 3, "nutrients": 2 },
+      "stats": { "attack": 1, "health": 5 },
+      "rules": [
+        "[Feast] If any card dies while this card is awake and on board, this card gains +1 Attack and +2 Health",
+        "[Rebellious] If this card is awake, it may choose to attack any cards, including teammates {red:(Not immune to [Taunting])}"
+      ],
+      "picture": "egyptian_vulture.png"
+    },
+    {
+      "type": "minion",
+      "name": "Sun Glass Frog",
+      "elements": ["Ember", "Flora"],
+      "cost": { "sun": 2 },
+      "stats": { "attack": 1, "health": 1 },
+      "rules": "[Taunting] Attackers may only target this card while it is present\n[Sunlit] Gain +1 Health for every 2 sunlight the player has",
+      "picture": "sun_glass_frog.png"
+    },
+    {
+      "type": "minion",
+      "name": "Golden Tortoise Beetle",
+      "elements": ["Lume"],
+      "cost": { "sun": 3 },
+      "stats": { "attack": 1, "health": 5 },
+      "rules": "[Prosper] If this card is on the board and awake, gain +1 Sunlight at the start of your turn\n[Bounty] If this minion dies, give its ender +1 Sunlight",
+      "picture": "golden_tortoise_beetle.png"
+    },
+    {
+      "type": "edict",
+      "name": "Petrification",
+      "elements": ["Iron"],
+      "cost": { "sun": 2 },
+      "rules": "Select one card, it gains [Bulwark]",
+      "picture": "petrification.png"
+    },
+    {
+      "type": "edict",
+      "name": "Energy Conversion",
+      "cost": { "sun": 0 },
+      "rules": "Convert up to 2 sunlight into nutrients, or up to 2 nutrients into sunlight",
+      "picture": "energy_conversion.png"
+    },
+    {
+      "type": "edict",
+      "name": "Trowel",
+      "elements": ["Flora"],
+      "cost": { "sun": "X+1", "nutrients": "X+1" },
+      "rules": "You may choose to kill one card which is asleep, a plant, or a fungi, also gain 1 Nutrient if complete. The cost of this card will be the target's cost + 1",
+      "picture": "trowel.png"
+    },
+    {
+      "type": "domain",
+      "name": "Primal Sandstorm",
+      "elements": ["Clay"],
+      "cost": { "sun": 3 },
+      "duration": 3,
+      "rules": "[Dusty] If a card without Clay tries to attack, flip a coin, it may attack successfully if the coin land on {red:Head} (Applies to both sides)\n[Delayed] This card will activate on the opponent's upcoming turn",
+      "picture": "primal_sandstorm.png"
+    },
+    {
+      "type": "minion",
+      "name": "Black Cat",
+      "elements": ["Gloom"],
+      "cost": { "sun": 3 },
+      "stats": { "attack": 1, "health": 4 },
+      "rules": "[Bad Luck] Any coin flips done while this card is awake and on board will fail\n[Scaredy] Upon taking 3 instances of damage, the card will be removed and instantly put in the drop pile",
+      "style": { "layout": "full", "border": "#000000", "textPosition": 0.86 },
+      "picture": "black_cat_alt.png"
+    },
+    {
+      "type": "minion",
+      "name": "Panther Chameleon",
+      "cost": { "sun": 6 },
+      "stats": { "attack": 2, "health": 7 },
+      "rules": "[Master of Disguise] This card gains a type from every attacker and every card that this card attacks\n[Colorful] This card gains +1 Attack for every Type the card has",
+      "style": { "layout": "full", "nameColor": ["#f59d07", "#e75326"], "textPosition": 0.82 },
+      "picture": "panther_chameleon.png",
+      "crop": { "x": 0.5, "y": 0.45, "zoom": 1.1 }
+    },
+    {
+      "type": "hero",
+      "name": "Snotty the Anteater",
+      "elements": ["Clay", "Ember"],
+      "stats": { "posture": 30 },
+      "rules": [
+        "[Immense Intelligence] Player may pick to shuffle their hand into the deck and redraw on the first turn of a cycle",
+        "{red:(Works once per Cycle)}",
+        "[Hunter's Instinct] Player may kill one card with {darkred:“Ant”} in its name, gain 1 extra nutrients and 3 posture {red:(Works once per turn)}"
+      ],
+      "picture": "snotty.png"
+    },
+    {
+      "type": "hero",
+      "name": "Meruem, The Ant King",
+      "elements": ["Iron", "Clay"],
+      "stats": { "attack": 6, "posture": 30 },
+      "rules": [
+        "[Battlefront] The player is instantly summoned onto the field and sleep for 4 turns, the player also act as a summon",
+        "[Glimpse of Peace] Loses -1 Attack if this card kills a card {red:(Reset every cycle)}",
+        "[Adaptability] When awakened, pick one present typing on the field, this card receives -1 Attack from that typing"
+      ],
+      "picture": "meruem.png"
+    },
+    {
+      "type": "trinket",
+      "name": "Style Sample",
+      "elements": ["Zephyr"],
+      "rules": "Not a real card: it shows every {rainbow:style} field. [Spiky] keywords and {#f00>#00f:gradients} work as in the dialog.",
+      "frameColors": { "left": ["#eef3f7", "#7d8fa3"], "right": "#cba640", "edge": "#3e2827" },
+      "style": {
+        "layout": "showcase",
+        "nameFont": "Bangers",
+        "nameColor": "rainbow",
+        "nameOutline": { "color": "#111111", "width": 6 },
+        "textStyle": "light-outline",
+        "textPosition": 0.9,
+        "border": "#7d8fa3",
+        "tint": { "color": "#000000", "strength": 0.25 },
+        "blur": 2
+      },
+      "picture": "style_sample.png",
+      "crop": { "x": 0.5, "y": 0.5, "zoom": 1 }
+    }
+  ]
+}

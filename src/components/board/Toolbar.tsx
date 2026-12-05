@@ -64,6 +64,7 @@ export function Toolbar({
   onToolChange,
   onUploadClick,
   onSheetUploadClick,
+  onCreateCardClick,
   onLoadClick,
   onNewPileClick,
   onNewPackClick,
@@ -84,6 +85,8 @@ export function Toolbar({
   onToolChange: (tool: Tool) => void;
   onUploadClick: () => void;
   onSheetUploadClick: () => void;
+  // Opens the card maker. Game boards only, like the rest of the Cards menu.
+  onCreateCardClick: () => void;
   onLoadClick: () => void;
   onNewPileClick: () => void;
   onNewPackClick: () => void;
@@ -143,6 +146,7 @@ export function Toolbar({
         side={menuSide}
         items={[
           { icon: "image", label: "Upload image or PDF", onClick: onUploadClick },
+          { icon: "create_card", label: "Create a card", onClick: onCreateCardClick },
           { icon: "sheet", label: "Upload card sheet and cut it", onClick: onSheetUploadClick },
           { icon: "load", label: "Load images into a pile", onClick: onLoadClick },
           { icon: "pile", label: "New pile", onClick: onNewPileClick },
