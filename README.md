@@ -14,11 +14,19 @@ Collaborative whiteboards. Sign up with a username and password, create boards, 
   - Infinite canvas with pan and zoom.
   - Select by clicking or dragging a box; move, resize, duplicate, bring to front or send to back.
   - **Groups:** select several parts and click **Group** (Ctrl+G) to keep them together. Clicking any part of a group selects all of it, so it moves, resizes and duplicates as one. **Ungroup** (Ctrl+Shift+G) splits it again.
-  - The **Cards** button in the toolbar opens a menu with the card tools: upload an image, upload a card sheet, load images into a pile, new pile, new card pack and new counter.
+  - The **Cards** button in the toolbar opens a menu with the card tools: upload an image, create a card, upload a card sheet, load images into a pile, new pile, new card pack and new counter.
   - Freehand pen, rectangle, ellipse, line, arrow and text boxes, with colors, fill, stroke width and font size.
   - Upload images by file picker, drag and drop, or paste.
   - **Cut a card sheet into cards:** upload an uncut sheet with **Cards → Upload card sheet**, or select any image and click **Cut into cards**. Set columns × rows (presets include 10 × 7 for Tabletop Simulator decks), plus an optional outer margin and gap between cards in pixels. Each card reuses the uploaded sheet with a crop, so cutting is instant and keeps full quality.
   - Delete, and per-user undo/redo.
+- **Create a card** (**Cards → Create a card**, game boards only): design a card in the MeekTCG style and put it on the board. Cards are 74.25 × 105 mm (an A3 sheet cut 4 × 4) and export at 877 × 1240 px (300 DPI) as WebP, or PNG if the browser can't make WebP.
+  - **Card types:** minion, edict, trinket, domain and hero. Each type shows its own cost and stat fields (sunlight, nutrients, attack, health or posture, duration).
+  - **Elements:** pick up to 3. The first colors the left side and bottom edge of the frame, the last colors the name bar. **Swap** reverses them, and **Custom frame colors** covers hand-made exceptions.
+  - **Pictures:** upload one picture for the normal card and one for the alt art. Drag to move, and use the wheel, a pinch or the slider to zoom. The picture always covers its window.
+  - **Layouts:** classic (framed picture with a rules box), full art and showcase. Each version has its own layout, name font, name fill and outline, text style, text position, border, tint and blur.
+  - **Rules text:** `[Keyword]` uses the keyword's colors, `{red:text}` colors text with a named color, a hex color, `rainbow` or a gradient like `{#f00>#00f:text}`, and element names and phrases such as "flip a coin" are colored automatically. Text shrinks to fit the box.
+  - **Create normal**, **Create alt art** or **Create both** uploads the cards and places them in the middle of the view. The unfinished card is kept in this browser for each board, so closing the dialog loses nothing.
+  - **Edit kit:** each board has its own kit, shared by everyone on it: element names, icons and colors, the card type, cost and stat icons, the default name font, keywords and phrases. **Reset to preset** brings back the MeekTCG kit.
 - **Cards, hands and piles** (any image on the board is a card):
   - **Your hand:** a tray at the bottom of the screen that only you can see. Others see how many cards you hold on your avatar. Drag cards into it, or select cards and click **Add to hand**. Drag a card out onto the board to play it face up, Shift + drag to play it face down, or drop it on a pile. Hover a card in your hand to see a bigger preview.
   - **Player 1 / Player 2:** the switch on top of your hand turns the board 180° so you can sit on the other side of the table, with your side at the bottom. Cards, text, piles and counters stay upright; drawings and arrows turn with the board. Only your view changes, and this browser remembers your side for each board.
@@ -133,10 +141,13 @@ src/app/api/upload/           Issues Vercel Blob upload tokens for board members
 src/app/dashboard/            Board list and backpack
 src/app/board/[id]/           Board page
 src/components/board/         Canvas, layers, toolbar, share dialog
+src/components/board/cardMaker/  Create a card: design and kit (design.ts), canvas renderer (render.ts), rules markup (richText.ts), fonts, dialog
+public/cardmaker/icons/       Pixel-art icons for the default card kit
 ```
 
 ### How board data is stored
 
 - **Postgres** stores users, boards, who has access, and each user's backpack (`BackpackItem`: the saved layers with their cards, in the format described in `src/components/board/backpack.ts`).
-- **Liveblocks** stores each board's contents in a room called `board:<id>`. `layers` maps layer ids to shapes, and `layerIds` holds the paint order. `piles`, `hands` and `packs` hold the cards in each pile, hand and pack. Opening a pack also sends a `packOpened` room event, so everyone sees the rip.
+- **Liveblocks** stores each board's contents in a room called `board:<id>`. `layers` maps layer ids to shapes, and `layerIds` holds the paint order. `piles`, `hands` and `packs` hold the cards in each pile, hand and pack. `cardKit` holds the board's card maker kit, if someone has edited it. Opening a pack also sends a `packOpened` room event, so everyone sees the rip.
 - **Vercel Blob** stores uploaded images. Layers keep only the image URL.
+- **IndexedDB** (in the browser) keeps the unfinished card from **Create a card**, one per board.

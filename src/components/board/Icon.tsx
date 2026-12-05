@@ -16,6 +16,7 @@ const PATHS = {
   counter: "M3 6h18v12H3zM7 12h3M14 12h3M15.5 10.5v3",
   load:"M5 11h11v10H5zM8 8h11v10M15 2v5M12.5 4.5L15 2l2.5 2.5",
   cards: "M3 6h11v15H3zM14 8.5l6 1.6-3.5 12.9-5.5-1.5",
+  create_card: "M5 3h11v18H5zM5 8h11M8.5 14.5h4M10.5 12.5v4M18 5v6M15 8h6",
   group: "M3 7V3h4M17 3h4v4M21 17v4h-4M7 21H3v-4M7 7h6v6H7zM11 11h6v6h-6z",
   ungroup: "M3 3h8v8H3zM13 13h8v8h-8z",
   die: "M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4zM8.5 8.5h.01M15.5 8.5h.01M12 12h.01M8.5 15.5h.01M15.5 15.5h.01",

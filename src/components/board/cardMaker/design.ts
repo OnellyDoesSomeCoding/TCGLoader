@@ -1,0 +1,386 @@
+// What a made card is (CardDesign) and the board's style for made cards (CardKit). Plain JSON, so
+// the kit can live in Liveblocks storage and a draft in the browser.
+
+/** One card of a 4 × 4 grid on an A3 sheet (297 × 420 mm). */
+export const CARD_MM = { width: 74.25, height: 105 };
+/** The card at 300 DPI. Four across is 3508 px, exactly A3's width at 300 DPI. */
+export const CARD_PX = { width: 877, height: 1240 };
+
+export type CardType = "minion" | "edict" | "domain" | "hero" | "trinket";
+export type Layout = "classic" | "full" | "showcase";
+export type VariantId = "normal" | "alt";
+/** Rules text: dark ink, dark ink with a white outline, or white ink with a black outline. */
+export type TextStyle = "dark" | "dark-outline" | "light-outline";
+
+export const CARD_TYPES: { id: CardType; name: string }[] = [
+  { id: "minion", name: "Minion" },
+  { id: "edict", name: "Edict" },
+  { id: "domain", name: "Domain" },
+  { id: "hero", name: "Hero" },
+  { id: "trinket", name: "Trinket" },
+];
+
+export const LAYOUTS: { id: Layout; name: string }[] = [
+  { id: "classic", name: "Classic" },
+  { id: "full", name: "Full art" },
+  { id: "showcase", name: "Showcase" },
+];
+
+/** A color or, with 2 or more, a gradient from left to right (text) or top to bottom (frames). */
+export type Colors = string[];
+
+export type ElementDef = {
+  id: string;
+  name: string;
+  icon: string;
+  // The frame, top to bottom. The first color is the name bar.
+  frame: Colors;
+  // The strip under the rules box.
+  edge: string;
+  // Showcase cards' border and corner tab.
+  border: string;
+  // The element's name in rules text.
+  text: string;
+};
+
+export type KeywordDef = { word: string; colors: Colors };
+
+export type IconSlot = CardType | "sun" | "nutrient" | "attack" | "health" | "duration";
+
+export type CardKit = {
+  version: 1;
+  elements: ElementDef[];
+  // Frame for cards without an element.
+  neutral: Pick<ElementDef, "frame" | "edge" | "border">;
+  icons: Record<IconSlot, string>;
+  // `[Word]` in rules text takes the keyword's colors; unknown bracketed words stay plain.
+  keywords: KeywordDef[];
+  // Text colored wherever it appears, like "(Applies to both sides)". Element names are added too.
+  phrases: KeywordDef[];
+  // Name font for new cards.
+  nameFont: string;
+};
+
+export type ArtCrop = {
+  // Center of the picture shown, as fractions of the picture.
+  cx: number;
+  cy: number;
+  // 1 fills the window; smaller fits more of the picture in, bigger zooms in.
+  zoom: number;
+};
+
+export type VariantDesign = {
+  layout: Layout;
+  // Empty means the card's name. Alt arts can have small name differences.
+  name: string;
+  crop: ArtCrop;
+  tint: string;
+  // 0 (no tint) to 1.
+  tintAlpha: number;
+  // In card pixels.
+  blur: number;
+  nameFont: string;
+  nameFill: Colors;
+  nameOutline: string;
+  // 0 means no outline.
+  nameOutlineWidth: number;
+  textStyle: TextStyle;
+  // Full art and showcase: where the rules text ends, as a fraction of the card's height.
+  textBottom: number;
+  // Full art: the thin border. Showcase: the border and tab. Empty means automatic.
+  border: string;
+};
+
+export type CustomColors = { left: Colors; right: Colors; edge: string };
+
+export type CardDesign = {
+  type: CardType;
+  name: string;
+  // Element ids, in print order. The first is the frame's left side and edge, the last the name bar.
+  elements: string[];
+  // Set to color the frame by hand instead of from the elements.
+  custom: CustomColors | null;
+  rules: string;
+  sun: string;
+  nutrient: string;
+  attack: string;
+  health: string;
+  duration: string;
+  variants: Record<VariantId, VariantDesign>;
+};
+
+export const MAX_ELEMENTS = 3;
+
+const icon = (name: string) => `/cardmaker/icons/${name}.png`;
+
+export const RAINBOW: Colors = ["#e03131", "#f08c00", "#f2c94c", "#2f9e44", "#1c7ed6", "#7048e8"];
+
+/** Names usable in `{name:text}` rules markup, besides hex colors. */
+export const NAMED_COLORS: Record<string, string> = {
+  red: "#cc0000",
+  darkred: "#a82222",
+  blue: "#004aad",
+  navy: "#1800ad",
+  green: "#32961d",
+  darkgreen: "#2e6417",
+  olive: "#69984d",
+  purple: "#7c4485",
+  lavender: "#9a7bb0",
+  orange: "#c25928",
+  yellow: "#edb04a",
+  gold: "#c79800",
+  brown: "#a87a34",
+  pink: "#e64980",
+  cyan: "#15a2a4",
+  gray: "#6b6b6b",
+  grey: "#6b6b6b",
+  black: "#1a1a1a",
+  white: "#ffffff",
+};
+
+// Colors measured from the MeekTCG card sheets; Zephyr has no cards yet, so it's a guess.
+const ELEMENTS: ElementDef[] = [
+  { id: "ember", name: "Ember", icon: icon("ember"), frame: ["#f3763e", "#963e15"], edge: "#973f15", border: "#c4501f", text: "#c25928" },
+  { id: "dew", name: "Dew", icon: icon("dew"), frame: ["#b3fdf8", "#035049"], edge: "#014e49", border: "#004aad", text: "#47938e" },
+  { id: "clay", name: "Clay", icon: icon("clay"), frame: ["#f4e7ad", "#c19484", "#45302e"], edge: "#3e2827", border: "#c29f78", text: "#a37c6f" },
+  { id: "zephyr", name: "Zephyr", icon: icon("zephyr"), frame: ["#eef3f7", "#7d8fa3"], edge: "#5f7085", border: "#9fb3c8", text: "#7f93a8" },
+  { id: "gloom", name: "Gloom", icon: icon("gloom"), frame: ["#d6b1dc", "#4a0655"], edge: "#460151", border: "#630f7e", text: "#662870" },
+  { id: "lume", name: "Lume", icon: icon("lume"), frame: ["#fefefc", "#cba640"], edge: "#cca83d", border: "#e0b20c", text: "#c79800" },
+  { id: "iron", name: "Iron", icon: icon("iron"), frame: ["#a3a6ad", "#e8eff2"], edge: "#e8eff2", border: "#d9d9d9", text: "#7d8691" },
+  { id: "flora", name: "Flora", icon: icon("flora"), frame: ["#c2f3b7", "#256418"], edge: "#246316", border: "#2e6417", text: "#34961d" },
+];
+
+const kw = (word: string, ...colors: string[]): KeywordDef => ({ word, colors });
+const BLUE = "#004aad";
+const RED = "#cc0000";
+const DARK_RED = "#a82222";
+const OLIVE = "#69984d";
+const LAVENDER = "#9a7bb0";
+const BROWN_FADE = ["#532521", "#b36753"];
+const GREEN_OLIVE = ["#50742d", "#775708"];
+
+// The rulebook's glossary plus the keywords on the cards so far, colored like the cards.
+const KEYWORDS: KeywordDef[] = [
+  kw("Taunting", RED),
+  kw("Snipe", BLUE),
+  kw("Wakeful", BLUE),
+  kw("Unstoppable", "#1800ad"),
+  kw("Pacifist", OLIVE),
+  kw("Bulwark", BLUE),
+  kw("Spiky", RED),
+  kw("Fiery", "#ff8d4c", "#ffaf69"),
+  kw("Venomous", LAVENDER),
+  kw("Scaredy", "#7c4485"),
+  kw("Jolting", "#6f789f"),
+  kw("Prosper", "#3c2c07", "#a77a12"),
+  kw("Scavenger", "#9d84ab"),
+  kw("Hunter", "#2e6417"),
+  kw("Evolution", BLUE),
+  kw("Feast", DARK_RED),
+  kw("Swarm", RED),
+  kw("Home Turf", BLUE),
+  kw("Rebellious", "#32961d"),
+  kw("Bounty", "#a87a34"),
+  kw("Bad Luck", "#4d0000", "#e60000", "#6f0000"),
+  kw("Confused", "#aafe4f", "#a068fa", "#e64ee3"),
+  kw("Potential", OLIVE),
+  kw("Smelly", ...GREEN_OLIVE),
+  kw("Nutritious", ...GREEN_OLIVE),
+  kw("Super Effective", RED),
+  kw("Predator", RED),
+  kw("Obstructed", DARK_RED),
+  kw("Delayed", OLIVE),
+  kw("Dusty", "#a87a34"),
+  kw("Juggernaut", "#f0566d", "#cd55a1", "#9853ef"),
+  kw("Leadership", ...BROWN_FADE),
+  kw("Anthill", ...BROWN_FADE),
+  kw("Hardy", ...BROWN_FADE),
+  kw("Jolly", "#802502", "#314601", "#3c7b1b"),
+  kw("Camouflage", "#8e1d02", "#234c01", "#458523"),
+  kw("Master of Disguise", "#f59d07", "#e75326", "#438cf3"),
+  kw("Colorful", "#15a2a4", "#65cc6a"),
+  kw("Sunlit", "#bc5c2a"),
+  kw("Exploding Corpse", "#c55d2b"),
+  kw("Agitating", "#a3424f"),
+  kw("Soggy", "#2e4078"),
+  kw("Night", BLUE),
+  kw("Starry", "#f2b705", "#f08c00"),
+  kw("Drought", "#e8590c"),
+  kw("Morning Sun", "#e03131", "#f08c00"),
+  kw("Tangled", "#6b6b2a"),
+  kw("Steelcasted", "#5c636a", "#adb5bd"),
+  kw("Immense Intelligence", "#2ec4e6", "#5ad1a0", "#a7e86b"),
+  kw("Hunter's Instinct", "#1f2a6b", "#cc2a2a"),
+  kw("Gigantic Slurp", "#1e88e5", "#5ec8d8"),
+  kw("Hurricane Blow", "#5d6f8f", "#8aa4c8"),
+  kw("Battlefront", "#8a6a2a"),
+  kw("Glimpse of Peace", "#29b6c6", "#7ccf6a", "#e48ad8"),
+  kw("Adaptability", "#3b5bdb", "#9c36b5"),
+  kw("Patriarchy", "#1c3faa"),
+  kw("Expertise", "#f08c00"),
+  kw("Gardening Expert", "#2f9e44", "#22b8cf"),
+  kw("Tyrant of the Sea", "#22b8cf", "#1c7ed6"),
+  kw("Colony of Gloom", "#9bd16b", "#c9a227"),
+  kw("Overgrown", "#2f9e44"),
+  kw("Brewing Potential", "#3b5bdb", "#7048e8"),
+  kw("Chef Kiss", "#e64980"),
+  kw("Hand of the Fallen", "#2f6b1f", "#c9a227"),
+  kw("There are no gods", "#4c6ef5", "#e64980"),
+  kw("Mournful", "#7048e8", "#b197fc"),
+  kw("Enrooted", "#5c940d"),
+  kw("Spring", "#40c057"),
+  kw("Autumn", "#e8590c"),
+];
+
+const PHRASES: KeywordDef[] = [
+  kw("Burning", "#c05c2b"),
+  kw("Poison", LAVENDER),
+  kw("flip a coin", "#edb04a"),
+  kw("coin flips", "#edb04a"),
+  kw("coin flip", "#edb04a"),
+  ...[
+    "(Works once per cycle)",
+    "(Works once per turn)",
+    "(Works once per card)",
+    "(Works twice per turn)",
+    "(Works twice per cycle)",
+    "(Applies to both sides)",
+    "(Reset every cycle)",
+    "(Ignores cap)",
+    "(Capped at 6)",
+    "(Including your enemy's)",
+  ].map((text) => kw(text, RED)),
+];
+
+export const DEFAULT_KIT: CardKit = {
+  version: 1,
+  elements: ELEMENTS,
+  neutral: { frame: ["#a6a6a6", "#a6a6a6"], edge: "#a6a6a6", border: "#a6a6a6" },
+  icons: {
+    minion: icon("minion"),
+    edict: icon("edict"),
+    domain: icon("domain"),
+    hero: icon("character"),
+    trinket: icon("trinket"),
+    sun: icon("sun"),
+    nutrient: icon("nutrient"),
+    attack: icon("damage"),
+    health: icon("health"),
+    duration: icon("duration"),
+  },
+  keywords: KEYWORDS,
+  phrases: PHRASES,
+  nameFont: "norwester",
+};
+
+/** The kit a board uses: its own, or the MeekTCG preset until someone saves one. */
+export function kitOrDefault(kit: Readonly<CardKit> | null | undefined): CardKit {
+  return kit && kit.version === 1 ? (kit as CardKit) : DEFAULT_KIT;
+}
+
+export const CARD_GRAY = "#d9d9d9";
+
+/** A variant's look when it switches to `layout`. */
+export function layoutDefaults(layout: Layout, kit: CardKit): Omit<VariantDesign, "layout" | "name" | "crop" | "tint" | "tintAlpha" | "blur"> {
+  switch (layout) {
+    case "classic":
+      return {
+        nameFont: kit.nameFont,
+        nameFill: ["#111111"],
+        nameOutline: "#ffffff",
+        nameOutlineWidth: 0,
+        textStyle: "dark",
+        textBottom: 0.87,
+        border: "",
+      };
+    case "full":
+      return {
+        nameFont: kit.nameFont,
+        nameFill: ["#ffffff"],
+        nameOutline: "#111111",
+        nameOutlineWidth: 5,
+        textStyle: "light-outline",
+        textBottom: 0.85,
+        border: CARD_GRAY,
+      };
+    case "showcase":
+      return {
+        nameFont: "chewy",
+        nameFill: ["#111111"],
+        nameOutline: "#ffffff",
+        nameOutlineWidth: 6,
+        textStyle: "dark-outline",
+        textBottom: 0.875,
+        border: "",
+      };
+  }
+}
+
+export function newVariant(layout: Layout, kit: CardKit): VariantDesign {
+  return {
+    layout,
+    name: "",
+    crop: { cx: 0.5, cy: 0.5, zoom: 1 },
+    tint: "#000000",
+    tintAlpha: 0,
+    blur: 0,
+    ...layoutDefaults(layout, kit),
+  };
+}
+
+/** The layouts a card type starts with: [normal, alt art]. */
+export function typeLayouts(type: CardType): [Layout, Layout] {
+  return type === "hero" || type === "trinket" ? ["showcase", "showcase"] : ["classic", "full"];
+}
+
+export function newDesign(kit: CardKit, type: CardType = "minion"): CardDesign {
+  const [normal, alt] = typeLayouts(type);
+  return {
+    type,
+    name: "",
+    elements: [],
+    custom: null,
+    rules: "",
+    sun: "",
+    nutrient: "",
+    attack: "",
+    health: "",
+    duration: "",
+    variants: { normal: newVariant(normal, kit), alt: newVariant(alt, kit) },
+  };
+}
+
+/** Which costs and stats a card type shows. */
+export function typeFields(type: CardType) {
+  return {
+    cost: type === "minion" || type === "edict" || type === "domain",
+    attack: type === "minion" || type === "hero",
+    health: type === "minion" || type === "hero",
+    duration: type === "domain",
+  };
+}
+
+export type FrameColors = {
+  // The first element's side (left strip, band under the art, edge) and the last one's (name bar, right side).
+  left: Colors;
+  right: Colors;
+  edge: string;
+  border: string;
+};
+
+/** The frame's colors from the card's elements, or its custom colors. */
+export function frameColors(design: Pick<CardDesign, "elements" | "custom">, kit: CardKit): FrameColors {
+  const elements = design.elements
+    .map((id) => kit.elements.find((e) => e.id === id))
+    .filter((e): e is ElementDef => e !== undefined);
+  const first = elements[0] ?? kit.neutral;
+  const last = elements[elements.length - 1] ?? kit.neutral;
+  if (design.custom) return { ...design.custom, border: first.border };
+  return { left: first.frame, right: last.frame, edge: first.edge, border: first.border };
+}
+
+/** A file name for the card's image. */
+export function fileNameFor(name: string, variant: VariantId) {
+  const base = name.trim().replace(/[^\w-]+/g, "_").replace(/^_+|_+$/g, "") || "card";
+  return `${base}${variant === "alt" ? "_alt" : ""}`;
+}

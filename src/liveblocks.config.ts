@@ -1,4 +1,5 @@
 import type { LiveList, LiveMap, LiveObject } from "@liveblocks/client";
+import type { CardKit } from "@/components/board/cardMaker/design";
 import type { Card, Layer, PackCard, PackLayer, Point } from "@/components/board/types";
 
 declare global {
@@ -22,6 +23,8 @@ declare global {
       hands?: LiveMap<string, LiveList<Card>>;
       // The cards each pack can give, keyed by the pack layer's id. Made when first needed.
       packs?: LiveMap<string, LiveList<PackCard>>;
+      // The board's style for made cards (Cards → Create a card). Missing means the MeekTCG preset.
+      cardKit?: CardKit;
     };
     // Someone opened a pack: everyone plays the rip, and its cards fly out from the pack's center.
     RoomEvent: { type: "packOpened"; pack: PackLayer; cardIds: string[] };

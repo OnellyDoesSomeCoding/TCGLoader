@@ -15,7 +15,10 @@ import {
   useUpdateMyPresence,
 } from "@liveblocks/react/suspense";
 import { nanoid } from "nanoid";
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { MadeCard } from "./cardMaker/CardMakerDialog";
+import { CARD_PX } from "./cardMaker/design";
 import {
   MAX_ITEM_CHARS,
   MAX_ITEM_NAME,
@@ -112,6 +115,9 @@ import type {
   Turning,
   XYWH,
 } from "./types";
+
+// The card maker and its fonts load only when someone opens it.
+const CardMakerDialog = dynamic(() => import("./cardMaker/CardMakerDialog"), { ssr: false });
 
 const DEFAULT_STYLE: Style = { color: "#1e1e1e", fill: "transparent", strokeWidth: 4, fontSize: 24 };
 const MIN_ZOOM = 0.1;
@@ -324,6 +330,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
   const [readingPdfs, setReadingPdfs] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [cutTargetId, setCutTargetId] = useState<string | null>(null);
+  const [cardMakerOpen, setCardMakerOpen] = useState(false);
   // Images picked for "Load", waiting in the load dialog.
   const [loadFiles, setLoadFiles] = useState<File[] | null>(null);
   const [browsePileId, setBrowsePileId] = useState<string | null>(null);
@@ -1632,6 +1639,31 @@ export function Canvas({ board }: { board: BoardInfo }) {
     return id;
   }
 
+  /**
+   * Uploads cards made with the card maker and places them side by side in the middle of the
+   * screen, selected, as one undo step. Returns false if an upload failed.
+   */
+  async function addMadeCards(cards: MadeCard[]): Promise<boolean> {
+    const urls = await Promise.all(
+      cards.map(({ blob, name }) =>
+        uploadImage(new File([blob], `${name}.${blob.type === "image/webp" ? "webp" : "png"}`, { type: blob.type })),
+      ),
+    );
+    if (urls.some((url) => !url)) return false;
+    const { width, height } = cardSizeFor(CARD_PX.width, CARD_PX.height);
+    const center = viewportCenter();
+    const total = cards.length * width + (cards.length - 1) * CARD_SPACING;
+    insertLayers(
+      urls.map((url, i): [string, Layer] => [
+        nanoid(),
+        { type: "image", url: url!, x: center.x - total / 2 + i * (width + CARD_SPACING), y: center.y - height / 2, width, height },
+      ]),
+    );
+    setTool("select");
+    setNotice(cards.length === 1 ? "Card created." : `${cards.length} cards created.`);
+    return true;
+  }
+
   /** Uploads every sheet, cuts them and stacks all the cards in a new pile centered on `at`. */
   async function loadPile(options: LoadOptions, at: Point) {
     const urls = await Promise.all(options.sheets.map((sheet) => uploadImage(sheet.file)));
@@ -2542,6 +2574,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
       onToolChange={changeTool}
       onUploadClick={() => fileInputRef.current?.click()}
       onSheetUploadClick={() => sheetInputRef.current?.click()}
+      onCreateCardClick={() => setCardMakerOpen(true)}
       onLoadClick={() => loadInputRef.current?.click()}
       onNewPileClick={() => createPile(viewportCenter())}
       onNewPackClick={() => addPack(viewportCenter())}
@@ -2855,6 +2888,10 @@ export function Canvas({ board }: { board: BoardInfo }) {
             setLoadFiles(null);
           }}
         />
+      )}
+
+      {cardMakerOpen && !notes && (
+        <CardMakerDialog boardId={board.id} onClose={() => setCardMakerOpen(false)} onCreate={addMadeCards} />
       )}
 
       {cutTargetId && (
