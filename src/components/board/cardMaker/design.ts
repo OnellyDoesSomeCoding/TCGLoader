@@ -292,12 +292,13 @@ export function layoutDefaults(layout: Layout, kit: CardKit): Omit<CardStyle, "l
         border: "",
       };
     case "full":
+      // As on the MeekTCG sheets: black name and rules text, outlined in white.
       return {
         nameFont: kit.nameFont,
-        nameFill: ["#ffffff"],
-        nameOutline: "#111111",
-        nameOutlineWidth: 5,
-        textStyle: "light-outline",
+        nameFill: ["#111111"],
+        nameOutline: "#ffffff",
+        nameOutlineWidth: 4,
+        textStyle: "dark-outline",
         textBottom: 0.85,
         border: CARD_GRAY,
       };

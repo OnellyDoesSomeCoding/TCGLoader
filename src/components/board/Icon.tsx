@@ -49,6 +49,9 @@ const PATHS = {
   minus: "M5 12h14",
   share: "M16 8a3 3 0 1 0 0-.01M8 15a3 3 0 1 0 0-.01M16 22a3 3 0 1 0 0-.01M10.6 13.5l2.8-1.6M10.6 16.5l2.8 1.6",
   back_arrow: "M15 18l-6-6 6-6",
+  forward_arrow: "M9 18l6-6-6-6",
+  import: "M12 4v11M7.5 10.5L12 15l4.5-4.5M4 16v4h16v-4",
+  export: "M12 15V4M7.5 8.5L12 4l4.5 4.5M4 16v4h16v-4",
   close: "M6 6l12 12M18 6L6 18",
 } as const;
 

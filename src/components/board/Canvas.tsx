@@ -130,6 +130,9 @@ const PDF_PAGE_GAP = 24;
 const PDF_UPLOAD_BATCH = 4;
 const MAX_SHEET_SIDE = 1200;
 const CARD_SPACING = 16;
+// Cards from the card maker: how many go in a row, and how many upload at once.
+const MADE_CARDS_PER_ROW = 10;
+const MADE_CARD_UPLOADS = 4;
 const COUNTER_COLOR = "#1971c2";
 const MAX_COUNTER = 99999;
 // Copies of a pack go in rows of this many to its right, this far apart.
@@ -1640,28 +1643,48 @@ export function Canvas({ board }: { board: BoardInfo }) {
   }
 
   /**
-   * Uploads cards made with the card maker and places them side by side in the middle of the
-   * screen, selected, as one undo step. Returns false if an upload failed.
+   * Uploads cards made with the card maker and places them in the middle of the screen, in rows of
+   * MADE_CARDS_PER_ROW, as one undo step. Returns which cards were placed (an upload can fail).
    */
-  async function addMadeCards(cards: MadeCard[]): Promise<boolean> {
-    const urls = await Promise.all(
-      cards.map(({ blob, name }) =>
-        uploadImage(new File([blob], `${name}.${blob.type === "image/webp" ? "webp" : "png"}`, { type: blob.type })),
-      ),
-    );
-    if (urls.some((url) => !url)) return false;
-    const { width, height } = cardSizeFor(CARD_PX.width, CARD_PX.height);
-    const center = viewportCenter();
-    const total = cards.length * width + (cards.length - 1) * CARD_SPACING;
-    insertLayers(
-      urls.map((url, i): [string, Layer] => [
-        nanoid(),
-        { type: "image", url: url!, x: center.x - total / 2 + i * (width + CARD_SPACING), y: center.y - height / 2, width, height },
-      ]),
-    );
-    setTool("select");
-    setNotice(cards.length === 1 ? "Card created." : `${cards.length} cards created.`);
-    return true;
+  async function addMadeCards(cards: MadeCard[]): Promise<boolean[]> {
+    const urls: (string | null)[] = cards.map(() => null);
+    // A few at a time, so a big batch doesn't start hundreds of uploads at once.
+    let next = 0;
+    async function uploadNext() {
+      while (next < cards.length) {
+        const i = next++;
+        const { blob, name } = cards[i];
+        urls[i] = await uploadImage(new File([blob], `${name}.${blob.type === "image/webp" ? "webp" : "png"}`, { type: blob.type }));
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(MADE_CARD_UPLOADS, cards.length) }, uploadNext));
+    const placed = urls.filter((url): url is string => url !== null);
+    if (placed.length > 0) {
+      const { width, height } = cardSizeFor(CARD_PX.width, CARD_PX.height);
+      const center = viewportCenter();
+      const columns = Math.min(MADE_CARDS_PER_ROW, placed.length);
+      const rows = Math.ceil(placed.length / columns);
+      const left = center.x - (columns * width + (columns - 1) * CARD_SPACING) / 2;
+      const top = center.y - (rows * height + (rows - 1) * CARD_SPACING) / 2;
+      insertLayers(
+        placed.map((url, i): [string, Layer] => [
+          nanoid(),
+          {
+            type: "image",
+            url,
+            x: left + (i % columns) * (width + CARD_SPACING),
+            y: top + Math.floor(i / columns) * (height + CARD_SPACING),
+            width,
+            height,
+          },
+        ]),
+      );
+      setTool("select");
+    }
+    const failed = cards.length - placed.length;
+    if (failed === 0) setNotice(cards.length === 1 ? "Card created." : `${cards.length} cards created.`);
+    else if (cards.length > 1) setNotice(`${placed.length} of ${cards.length} cards created; ${failed} couldn't be uploaded.`);
+    return urls.map((url) => url !== null);
   }
 
   /** Uploads every sheet, cuts them and stacks all the cards in a new pile centered on `at`. */

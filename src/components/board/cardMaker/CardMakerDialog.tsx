@@ -24,7 +24,8 @@ import {
   type CardStyle,
   type TextStyle,
 } from "./design";
-import { clearDraft, loadDraft, saveDraft } from "./draft";
+import { MAX_IMPORT_BYTES, cardsToJson, looseKey, parseCards } from "./cardJson";
+import { clearDraft, loadDraft, saveDraft, type DraftItem } from "./draft";
 import { NAME_FONTS, loadFonts } from "./fonts";
 import { KitEditor } from "./KitEditor";
 import { artRect, drawCard, loadImage, loadedImage, renderCardBlob, type ArtImage } from "./render";
@@ -78,6 +79,44 @@ async function artFromFile(file: Blob): Promise<Art> {
   return { blob, image, width: image.naturalWidth, height: image.naturalHeight };
 }
 
+/** A picture already shrunk by artFromFile (from a draft or a batch), ready to draw. */
+async function decodeArt(blob: Blob): Promise<Art> {
+  const image = await decode(blob);
+  return { blob, image, width: image.naturalWidth, height: image.naturalHeight };
+}
+
+function blankItem(kit: CardKit, type?: CardType): DraftItem {
+  return { design: newDesign(kit, type), art: null, picture: "", created: false };
+}
+
+/** Whether a card has anything worth asking about before it's replaced. */
+function hasWork(item: DraftItem) {
+  return !!(item.art || item.design.name.trim() || item.design.rules.trim());
+}
+
+/** "Snapjaw Turtle.PNG" → "snapjawturtle", for matching pictures to cards. */
+function pictureKey(fileName: string) {
+  return looseKey(fileName.replace(/\.[a-z0-9]{2,5}$/i, ""));
+}
+
+function downloadText(text: string, fileName: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function failureText(err: unknown) {
+  return err instanceof DOMException && err.name === "SecurityError"
+    ? "An icon from another website kept the card from being saved. Upload that icon again in Edit kit."
+    : `Couldn't make the card: ${(err as Error).message}`;
+}
+
+// A message over the form: what an import did, or why it didn't.
+type Report = { tone: "error" | "warning" | "info"; title: string; lines: string[] };
+
 function clamp(v: number, lo: number, hi: number) {
   return Math.min(hi, Math.max(lo, v));
 }
@@ -86,7 +125,7 @@ function clamp(v: number, lo: number, hi: number) {
  * Keeps the picture covering its window: it can't be dragged so far that the background shows.
  * Zoomed out smaller than the window, it stays inside the window instead.
  */
-function clampCrop(crop: ArtCrop, art: ArtImage, layout: Layout): ArtCrop {
+function clampCrop(crop: ArtCrop, art: { width: number; height: number }, layout: Layout): ArtCrop {
   const rect = artRect(layout);
   const zoom = clamp(crop.zoom, MIN_ZOOM, MAX_ZOOM);
   const scale = Math.max(rect.w / art.width, rect.h / art.height) * zoom;
@@ -104,8 +143,8 @@ function allIconUrls(kit: CardKit) {
 type DialogProps = {
   boardId: string;
   onClose: () => void;
-  // Uploads and places the cards. Resolves false if it failed (and said why).
-  onCreate: (cards: MadeCard[]) => Promise<boolean>;
+  // Uploads and places the cards. Resolves which ones were placed (a failed upload says why).
+  onCreate: (cards: MadeCard[]) => Promise<boolean[]>;
 };
 
 /** The card maker for a board: its kit lives in the board's storage, shared with everyone on it. */
@@ -125,38 +164,42 @@ export function CardMaker({
   onSaveKit,
 }: DialogProps & { kit: CardKit; customized: boolean; onSaveKit: (kit: CardKit) => void }) {
   const [tab, setTab] = useState<"card" | "kit">("card");
-  const [design, setDesign] = useState<CardDesign>(() => newDesign(kit));
-  const [art, setArt] = useState<Art | null>(null);
+  // The cards being made: one, or a batch from an import. The editor shows items[index].
+  const [items, setItems] = useState<DraftItem[]>(() => [blankItem(kit)]);
+  const [index, setIndex] = useState(0);
+  // The current card's picture, decoded for drawing.
+  const [decoded, setDecoded] = useState<Art | null>(null);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [report, setReport] = useState<Report | null>(null);
   // Bumped when an icon or font finishes loading, to redraw the preview.
   const [loads, setLoads] = useState(0);
 
   const previewRef = useRef<HTMLCanvasElement>(null);
   const rulesRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const jsonRef = useRef<HTMLInputElement>(null);
+  const picturesRef = useRef<HTMLInputElement>(null);
 
+  const item = items[Math.min(index, items.length - 1)];
+  const design = item.design;
+  const art = decoded && decoded.blob === item.art ? decoded : null;
+  const batch = items.length > 1;
   const v = design.style;
   const fields = typeFields(design.type);
 
   // Picks up the draft from last time.
   useEffect(() => {
     let cancelled = false;
-    loadDraft(boardId).then(async (draft) => {
+    loadDraft(boardId).then((draft) => {
       if (cancelled) return;
       if (draft) {
-        setDesign(draft.design);
-        if (draft.art) {
-          try {
-            const loaded = await artFromFile(draft.art);
-            if (!cancelled) setArt(loaded);
-          } catch {
-            // A picture that can't be read any more is just left out.
-          }
-        }
+        setItems(draft.items);
+        setIndex(draft.index);
       }
-      if (!cancelled) setReady(true);
+      setReady(true);
     });
     return () => {
       cancelled = true;
@@ -167,10 +210,24 @@ export function CardMaker({
   useEffect(() => {
     if (!ready) return;
     const t = setTimeout(() => {
-      saveDraft(boardId, { design, art: art?.blob ?? null });
+      saveDraft(boardId, { items, index });
     }, 400);
     return () => clearTimeout(t);
-  }, [boardId, design, art, ready]);
+  }, [boardId, items, index, ready]);
+
+  // Decodes the current card's picture when it changes (another card, a new upload, a loaded draft).
+  const artBlob = item.art;
+  useEffect(() => {
+    if (!artBlob || decoded?.blob === artBlob) return;
+    let cancelled = false;
+    decodeArt(artBlob).then(
+      (next) => !cancelled && setDecoded(next),
+      () => {}, // A picture that can't be read any more just isn't shown.
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [artBlob, decoded]);
 
   // Icons and fonts load in the background; the preview redraws as each arrives.
   useEffect(() => {
@@ -194,10 +251,16 @@ export function CardMaker({
     return () => cancelAnimationFrame(frame);
   }, [design, kit, art, loads, tab]);
 
-  const update = useCallback((patch: Partial<CardDesign>) => setDesign((d) => ({ ...d, ...patch })), []);
+  /** Changes the current card. */
+  const updateItem = useCallback(
+    (change: (item: DraftItem) => DraftItem) => setItems((list) => list.map((it, i) => (i === index ? change(it) : it))),
+    [index],
+  );
+  const setDesign = useCallback((change: (d: CardDesign) => CardDesign) => updateItem((it) => ({ ...it, design: change(it.design) })), [updateItem]);
+  const update = useCallback((patch: Partial<CardDesign>) => setDesign((d) => ({ ...d, ...patch })), [setDesign]);
   const updateStyle = useCallback(
     (patch: Partial<CardStyle>) => setDesign((d) => ({ ...d, style: { ...d.style, ...patch } })),
-    [],
+    [setDesign],
   );
 
   /** Heroes and trinkets start as showcase cards. A layout picked by hand is kept. */
@@ -233,8 +296,13 @@ export function CardMaker({
     }
     try {
       const next = await artFromFile(file);
-      setArt(next);
-      updateStyle({ crop: { cx: 0.5, cy: 0.5, zoom: 1 } });
+      setDecoded(next);
+      updateItem((it) => ({
+        ...it,
+        art: next.blob,
+        picture: file.name,
+        design: { ...it.design, style: { ...it.design.style, crop: { cx: 0.5, cy: 0.5, zoom: 1 } } },
+      }));
     } catch {
       setError("Couldn't read that picture.");
     }
@@ -336,30 +404,188 @@ export function CardMaker({
 
   // ---- Creating -------------------------------------------------------------
 
+  async function prepare(fonts: string[]) {
+    await Promise.all([loadFonts(fonts), ...allIconUrls(kit).map((url) => loadImage(url).catch(() => null))]);
+  }
+
+  /** Creates the current card. A single card closes the dialog; in a batch, the next card comes up. */
   async function create() {
     setError(null);
     if (!art && !window.confirm("This card has no picture. Create it anyway?")) return;
     setBusy(true);
     try {
-      await Promise.all([loadFonts([v.nameFont]), ...allIconUrls(kit).map((url) => loadImage(url).catch(() => null))]);
+      await prepare([v.nameFont]);
       const blob = await renderCardBlob(design, kit, { art, icon: loadedImage });
-      if (await onCreate([{ blob, name: fileNameFor(design.name) }])) onClose();
+      const [placed] = await onCreate([{ blob, name: fileNameFor(design.name) }]);
+      if (!placed) return;
+      if (!batch) {
+        onClose();
+        return;
+      }
+      const at = index;
+      setItems((list) => list.map((it, i) => (i === at ? { ...it, created: true } : it)));
+      const next = items.findIndex((it, i) => i > at && !it.created);
+      if (next >= 0) setIndex(next);
     } catch (err) {
-      setError(
-        err instanceof DOMException && err.name === "SecurityError"
-          ? "An icon from another website kept the card from being saved. Upload that icon again in Edit kit."
-          : `Couldn't make the card: ${(err as Error).message}`,
-      );
+      setError(failureText(err));
     } finally {
       setBusy(false);
     }
   }
 
+  /** Creates every card in the batch not yet on the board (or all of them again, if they all are). */
+  async function createAll() {
+    setError(null);
+    const pending = items.flatMap((it, i) => (it.created ? [] : [i]));
+    if (pending.length === 0 && !window.confirm(`All ${items.length} cards are already on the board. Create them all again?`)) return;
+    const todo = pending.length ? pending : items.map((_, i) => i);
+    const bare = todo.filter((i) => !items[i].art).length;
+    if (bare && !window.confirm(`${bare === todo.length ? "None of these cards have" : `${bare} of these ${todo.length} cards have`} no picture. Create them anyway?`)) return;
+    setBusy(true);
+    try {
+      await prepare([...new Set(todo.map((i) => items[i].design.style.nameFont))]);
+      const cards: MadeCard[] = [];
+      for (const [n, i] of todo.entries()) {
+        setProgress(`Drawing card ${n + 1} of ${todo.length}…`);
+        const it = items[i];
+        const picture = it.art ? (it.art === art?.blob ? art : await decodeArt(it.art)) : null;
+        cards.push({ blob: await renderCardBlob(it.design, kit, { art: picture, icon: loadedImage }), name: fileNameFor(it.design.name) });
+      }
+      setProgress(`Uploading ${todo.length} cards…`);
+      const placed = await onCreate(cards);
+      setItems((list) => list.map((it, i) => (placed[todo.indexOf(i)] ? { ...it, created: true } : it)));
+      if (placed.every(Boolean)) onClose();
+      else {
+        const failed = placed.filter((p) => !p).length;
+        setError(`${failed === 1 ? "1 card" : `${failed} cards`} couldn't be uploaded. Create all again to retry ${failed === 1 ? "it" : "them"}.`);
+      }
+    } catch (err) {
+      setError(failureText(err));
+    } finally {
+      setBusy(false);
+      setProgress(null);
+    }
+  }
+
   function startOver() {
-    if (!window.confirm("Clear this card and start a new one?")) return;
-    setDesign(newDesign(kit, design.type));
-    setArt(null);
+    if (!window.confirm(batch ? `Clear all ${items.length} cards and start a new one?` : "Clear this card and start a new one?")) return;
+    setItems([blankItem(kit, design.type)]);
+    setIndex(0);
+    setReport(null);
+    setError(null);
     clearDraft(boardId);
+  }
+
+  // ---- Batches: import, export, pictures ---------------------------------------
+
+  function importText(text: string) {
+    setError(null);
+    const result = parseCards(text, kit);
+    if (result.errors.length) {
+      setReport({
+        tone: "error",
+        title: `Nothing was imported. Fix ${result.errors.length === 1 ? "this problem" : `these ${result.errors.length} problems`} and try again.`,
+        lines: [...result.errors, ...result.warnings],
+      });
+      return;
+    }
+    const replacing = items.length > 1 || hasWork(items[0]);
+    if (replacing && !window.confirm(`Importing replaces ${batch ? `the ${items.length} cards` : "the card"} you're working on. Continue?`)) return;
+    setItems(result.cards.map((c) => ({ design: c.design, art: null, picture: c.picture, created: false })));
+    setIndex(0);
+    setTab("card");
+    const n = result.cards.length;
+    setReport({
+      tone: result.warnings.length ? "warning" : "info",
+      title:
+        n === 1
+          ? "Imported 1 card. Upload its picture below."
+          : `Imported ${n} cards. Use Add pictures to match pictures to cards by file name, or upload each card's picture.`,
+      lines: result.warnings,
+    });
+  }
+
+  async function importFile(file: File | undefined) {
+    if (!file) return;
+    if (file.size > MAX_IMPORT_BYTES) {
+      setReport({ tone: "error", title: "That file is larger than 1 MB.", lines: [] });
+      return;
+    }
+    importText(await file.text());
+  }
+
+  function exportJson() {
+    const list = batch ? items : [item];
+    downloadText(cardsToJson(list, kit), `${batch ? "cards" : fileNameFor(design.name)}.json`);
+  }
+
+  /**
+   * Gives each card of the batch the picture whose file name matches its "picture" field, or else
+   * its name: "snapjaw.png" or "Snapjaw Turtle.jpg".
+   */
+  async function addPictures(files: File[]) {
+    setError(null);
+    const pictures = files.filter((f) => f.type.startsWith("image/"));
+    if (pictures.length === 0) return;
+    const byKey = new Map(pictures.map((f) => [pictureKey(f.name), f]));
+    const matches = new Map<number, File>();
+    items.forEach((it, i) => {
+      const file = (it.picture && byKey.get(pictureKey(it.picture))) || byKey.get(looseKey(it.design.name));
+      if (file) matches.set(i, file);
+    });
+    const used = [...new Set(matches.values())];
+    const problems: string[] = [];
+    const read = new Map<File, { blob: Blob; width: number; height: number }>();
+    setBusy(true);
+    try {
+      for (const [n, file] of used.entries()) {
+        setProgress(`Reading picture ${n + 1} of ${used.length}…`);
+        if (file.size > MAX_ART_BYTES) {
+          problems.push(`${file.name} is larger than 30 MB.`);
+          continue;
+        }
+        try {
+          const a = await artFromFile(file);
+          // Only the shrunk file and its size are kept; the decoded picture can go.
+          read.set(file, { blob: a.blob, width: a.width, height: a.height });
+        } catch {
+          problems.push(`Couldn't read ${file.name}.`);
+        }
+      }
+    } finally {
+      setBusy(false);
+      setProgress(null);
+    }
+    const next = items.map((it, i) => {
+      const file = matches.get(i);
+      const a = file && read.get(file);
+      if (!a) return it;
+      const crop = clampCrop(it.design.style.crop, a, it.design.style.layout);
+      return { ...it, art: a.blob, picture: it.picture || file.name, design: { ...it.design, style: { ...it.design.style, crop } } };
+    });
+    setItems(next);
+    const unmatched = pictures.filter((f) => !used.includes(f)).map((f) => f.name);
+    const missing = next.filter((it) => !it.art).length;
+    const matched = [...matches.values()].filter((f) => read.has(f)).length;
+    setReport({
+      tone: unmatched.length || problems.length || missing ? "warning" : "info",
+      title: `Matched ${matched} of ${pictures.length} pictures.${missing ? ` ${missing} card${missing === 1 ? " still has" : "s still have"} no picture.` : " Every card has a picture."}`,
+      lines: [...problems, ...(unmatched.length ? [`No card matches: ${unmatched.join(", ")}`] : [])],
+    });
+  }
+
+  function removeCurrent() {
+    if (hasWork(item) && !window.confirm(`Remove "${design.name || "this card"}" from the batch?`)) return;
+    setItems((list) => list.filter((_, i) => i !== index));
+    setIndex((i) => Math.max(0, Math.min(i, items.length - 2)));
+  }
+
+  /** Files dropped on the dialog: a .json file imports; pictures go to the card or the batch. */
+  function onDropFiles(files: File[]) {
+    const json = files.find((f) => f.type === "application/json" || f.name.toLowerCase().endsWith(".json"));
+    if (json) importFile(json);
+    else if (batch && files.length > 1) addPictures(files);
+    else pickArt(files.find((f) => f.type.startsWith("image/")));
   }
 
   // ---- Elements -------------------------------------------------------------
@@ -375,6 +601,24 @@ export function CardMaker({
       }}
       onKeyDown={(e) => {
         if (e.key === "Escape" && !busy) onClose();
+      }}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        if (!busy) onDropFiles([...e.dataTransfer.files]);
+      }}
+      onPaste={(e) => {
+        // Pasted JSON imports, unless it's going into a text field.
+        const target = e.target as HTMLElement;
+        if (busy || target.closest("input, textarea, select")) return;
+        const text = e.clipboardData.getData("text").trim();
+        if (text.startsWith("{") || text.startsWith("[")) {
+          e.preventDefault();
+          importText(text);
+        }
       }}
     >
       <div
@@ -427,10 +671,93 @@ export function CardMaker({
                 <p className="text-center text-xs text-zinc-500">
                   {art ? "Drag the picture to move it; scroll or pinch to zoom." : "Upload a picture below."}
                 </p>
+                {batch && (
+                  <div className="flex w-full max-w-[360px] flex-col gap-2">
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        aria-label="Previous card"
+                        disabled={index === 0}
+                        onClick={() => setIndex(index - 1)}
+                        className="rounded-md p-1.5 text-zinc-600 hover:bg-zinc-200 disabled:opacity-30"
+                      >
+                        <Icon name="back_arrow" className="size-4" />
+                      </button>
+                      <span className="flex-1 text-center text-sm font-medium">
+                        Card {index + 1} of {items.length}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Next card"
+                        disabled={index === items.length - 1}
+                        onClick={() => setIndex(index + 1)}
+                        className="rounded-md p-1.5 text-zinc-600 hover:bg-zinc-200 disabled:opacity-30"
+                      >
+                        <Icon name="forward_arrow" className="size-4" />
+                      </button>
+                    </div>
+                    <button type="button" disabled={busy} onClick={() => picturesRef.current?.click()} className={`${smallButton} justify-center bg-white`}>
+                      <Icon name="image" className="size-3.5" /> Add pictures
+                    </button>
+                    <p className="text-center text-xs text-zinc-500">
+                      {items.filter((it) => it.art).length} of {items.length} have a picture · {items.filter((it) => it.created).length} on the board
+                    </p>
+                    <ol aria-label="Cards in this batch" className="max-h-72 overflow-y-auto rounded-lg border border-zinc-200 bg-white text-sm">
+                      {items.map((it, i) => (
+                        <li key={i}>
+                          <button
+                            type="button"
+                            aria-current={i === index}
+                            onClick={() => setIndex(i)}
+                            className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-left ${i === index ? "bg-brand/10 font-medium" : "hover:bg-zinc-50"}`}
+                          >
+                            <span className="w-6 shrink-0 text-right text-xs tabular-nums text-zinc-400">{i + 1}</span>
+                            <span className="min-w-0 flex-1 truncate">{it.design.name || "Untitled"}</span>
+                            {!it.art && <span className="shrink-0 text-xs text-amber-600">no picture</span>}
+                            {it.created && (
+                              <span title="On the board" className="shrink-0 text-xs text-emerald-600">
+                                created
+                              </span>
+                            )}
+                          </button>
+                        </li>
+                      ))}
+                    </ol>
+                    <button type="button" disabled={busy} onClick={removeCurrent} className="self-center text-xs text-zinc-500 hover:text-red-600">
+                      Remove this card from the batch
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Form */}
               <div className="flex min-w-0 flex-1 flex-col gap-4 p-4 md:overflow-y-auto">
+                {report && (
+                  <div
+                    role={report.tone === "error" ? "alert" : "status"}
+                    className={`rounded-lg border p-3 text-sm ${
+                      report.tone === "error"
+                        ? "border-red-200 bg-red-50 text-red-800"
+                        : report.tone === "warning"
+                          ? "border-amber-200 bg-amber-50 text-amber-900"
+                          : "border-emerald-200 bg-emerald-50 text-emerald-900"
+                    }`}
+                  >
+                    <div className="flex items-start gap-2">
+                      <p className="flex-1 font-medium">{report.title}</p>
+                      <button type="button" aria-label="Dismiss" onClick={() => setReport(null)} className="rounded p-0.5 opacity-60 hover:opacity-100">
+                        <Icon name="close" className="size-3.5" />
+                      </button>
+                    </div>
+                    {report.lines.length > 0 && (
+                      <ul className="mt-1.5 max-h-40 list-disc overflow-y-auto pl-5 text-xs leading-relaxed">
+                        {report.lines.map((line, i) => (
+                          <li key={i}>{line}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
                 <Section title="Card">
                   <Segmented label="Card type" value={design.type} onChange={changeType} options={CARD_TYPES} />
                   <Field label="Name">
@@ -549,7 +876,7 @@ export function CardMaker({
                         </label>
                         <button
                           type="button"
-                          onClick={() => setArt(null)}
+                          onClick={() => updateItem((it) => ({ ...it, art: null }))}
                           className={`${smallButton} hover:text-red-600`}
                         >
                           Remove
@@ -756,17 +1083,51 @@ export function CardMaker({
 
             <div className="flex flex-wrap items-center gap-2 border-t border-zinc-200 px-4 py-3">
               <button type="button" onClick={startOver} disabled={busy} className="rounded-lg px-3 py-2 text-sm font-medium text-zinc-600 hover:bg-zinc-100">
-                New card
+                {batch ? "Clear all" : "New card"}
               </button>
-              {error && <p className="min-w-0 flex-1 text-sm text-red-600">{error}</p>}
               <button
                 type="button"
+                onClick={() => jsonRef.current?.click()}
                 disabled={busy}
-                onClick={create}
-                className="ml-auto rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand-strong disabled:opacity-40"
+                title="Import cards from a .json file. You can also drop or paste one here."
+                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-zinc-600 hover:bg-zinc-100"
               >
-                {busy ? "Creating…" : "Create card"}
+                <Icon name="import" className="size-4" /> Import
               </button>
+              <button
+                type="button"
+                onClick={exportJson}
+                disabled={busy}
+                title={batch ? "Save all the cards as a .json file" : "Save this card as a .json file"}
+                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-zinc-600 hover:bg-zinc-100"
+              >
+                <Icon name="export" className="size-4" /> Export
+              </button>
+              {(progress || error) && <p className={`min-w-0 flex-1 text-sm ${error && !progress ? "text-red-600" : "text-zinc-600"}`}>{progress ?? error}</p>}
+              <div className="ml-auto flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={create}
+                  className={
+                    batch
+                      ? "rounded-lg border border-zinc-300 px-3 py-2 text-sm font-medium hover:bg-zinc-50 disabled:opacity-40"
+                      : "rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand-strong disabled:opacity-40"
+                  }
+                >
+                  {busy && !batch ? "Creating…" : batch ? "Create this card" : "Create card"}
+                </button>
+                {batch && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={createAll}
+                    className="rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand-strong disabled:opacity-40"
+                  >
+                    {busy ? "Working…" : items.some((it) => !it.created) ? `Create all (${items.filter((it) => !it.created).length})` : "Create all again"}
+                  </button>
+                )}
+              </div>
             </div>
           </>
         )}
@@ -779,6 +1140,27 @@ export function CardMaker({
         hidden
         onChange={(e) => {
           pickArt(e.target.files?.[0]);
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={jsonRef}
+        type="file"
+        accept="application/json,.json"
+        hidden
+        onChange={(e) => {
+          importFile(e.target.files?.[0]);
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={picturesRef}
+        type="file"
+        accept="image/png,image/jpeg,image/gif,image/webp"
+        multiple
+        hidden
+        onChange={(e) => {
+          addPictures([...(e.target.files ?? [])]);
           e.target.value = "";
         }}
       />

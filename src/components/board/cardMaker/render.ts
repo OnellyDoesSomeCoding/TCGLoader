@@ -167,25 +167,26 @@ function drawIcons(ctx: CanvasRenderingContext2D, urls: string[], right: number,
   return { left: icons.length ? left : right, centerY };
 }
 
-/** An icon centered on (cx, cy) with a value in a white box on top, like the cost and stats. */
-function drawBadge(ctx: CanvasRenderingContext2D, url: string, value: string, cx: number, cy: number, unit: number, opts: DrawOptions, boxDy = 0) {
+// The cost and stat numbers: black with a white outline, sized like the name outline (5 = 5 px outside the letters).
+const BADGE_OUTLINE = 5;
+
+/** An icon centered on (cx, cy) with its value on top, like the cost and stats. */
+function drawBadge(ctx: CanvasRenderingContext2D, url: string, value: string, cx: number, cy: number, unit: number, opts: DrawOptions, dy = 0) {
   const img = opts.icon(url);
   ctx.save();
   if (img) drawIcon(ctx, img, cx - iconBox(img, unit).w / 2, cy, unit);
   const text = value.trim();
   if (text) {
     ctx.font = `${BADGE_FONT}px ${RULES_FONT}`;
-    const tw = ctx.measureText(text).width;
-    const bw = tw + 9;
-    const bh = 44;
-    ctx.fillStyle = "#ffffff";
-    ctx.beginPath();
-    ctx.roundRect(cx - bw / 2, cy + boxDy - bh / 2, bw, bh, 6);
-    ctx.fill();
-    ctx.fillStyle = "#111111";
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic";
-    ctx.fillText(text, cx, cy + boxDy + BADGE_FONT * 0.35);
+    const y = cy + dy + BADGE_FONT * 0.35;
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = BADGE_OUTLINE * 2;
+    ctx.strokeText(text, cx, y);
+    ctx.fillStyle = "#111111";
+    ctx.fillText(text, cx, y);
   }
   ctx.restore();
 }
@@ -217,7 +218,7 @@ function drawBottomRow(ctx: CanvasRenderingContext2D, design: CardDesign, kit: C
     ] as const) {
       if (!value.trim()) continue;
       // Long values like "X+1" are wider than the icon; the next badge goes after the wider one.
-      const w = Math.max(iconWidth(opts, url, COST_UNIT, 70), ctx.measureText(value.trim()).width + 9);
+      const w = Math.max(iconWidth(opts, url, COST_UNIT, 70), ctx.measureText(value.trim()).width + BADGE_OUTLINE * 2);
       drawBadge(ctx, url, value, x + w / 2, COST_Y, COST_UNIT, opts);
       x += w + 14;
     }
@@ -225,7 +226,7 @@ function drawBottomRow(ctx: CanvasRenderingContext2D, design: CardDesign, kit: C
   if (fields.duration && design.duration.trim()) {
     drawBadge(ctx, kit.icons.duration, design.duration, 794, COST_Y, DURATION_UNIT, opts);
   }
-  // [icon, value, how far to nudge the value's box up or down]
+  // [icon, value, how far to nudge the value up or down]
   type Stat = [string, string, number];
   const stats: Stat[] = [];
   if (fields.attack && design.attack.trim()) stats.push([kit.icons.attack, design.attack, 0]);
