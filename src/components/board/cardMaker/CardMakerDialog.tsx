@@ -16,22 +16,31 @@ import {
   newDesign,
   typeFields,
   typeLayout,
+  upgradeDesign,
   type CardDesign,
   type CardKit,
   type ArtCrop,
   type CardType,
   type Layout,
   type CardStyle,
+  type MadeCardRecord,
   type TextStyle,
 } from "./design";
 import { MAX_IMPORT_BYTES, cardsToJson, looseKey, parseCards } from "./cardJson";
 import { clearDraft, loadDraft, saveDraft, type DraftItem } from "./draft";
 import { NAME_FONTS, loadFonts } from "./fonts";
+import { KeywordPicker } from "./KeywordPicker";
 import { KitEditor } from "./KitEditor";
 import { artRect, drawCard, loadImage, loadedImage, renderCardBlob, type ArtImage } from "./render";
 
-/** A finished card image, ready to upload and place. */
-export type MadeCard = { blob: Blob; name: string };
+/**
+ * A finished card image, ready to upload and place, with how it was made so it can be edited later.
+ * `art`: the picture to upload with it, or its URL when it's already uploaded (an edited card's).
+ */
+export type MadeCard = { blob: Blob; name: string; design: CardDesign; art: Blob | string | null };
+
+/** A card from the card maker, already on the board, opened to edit. `url` is its image. */
+export type EditingCard = { url: string; record: MadeCardRecord };
 
 type Art = ArtImage & { blob: Blob; image: HTMLImageElement };
 
@@ -145,6 +154,10 @@ type DialogProps = {
   onClose: () => void;
   // Uploads and places the cards. Resolves which ones were placed (a failed upload says why).
   onCreate: (cards: MadeCard[]) => Promise<boolean[]>;
+  // Set to edit a card already on the board instead of making new ones. Drafts are left alone.
+  editing?: EditingCard;
+  // Uploads the edited card and puts it in place of every copy of `url`. Resolves whether it did.
+  onSaveEdit?: (url: string, card: MadeCard) => Promise<boolean>;
 };
 
 /** The card maker for a board: its kit lives in the board's storage, shared with everyone on it. */
@@ -159,19 +172,33 @@ export function CardMaker({
   boardId,
   onClose,
   onCreate,
+  editing,
+  onSaveEdit,
   kit,
   customized,
   onSaveKit,
 }: DialogProps & { kit: CardKit; customized: boolean; onSaveKit: (kit: CardKit) => void }) {
   const [tab, setTab] = useState<"card" | "kit">("card");
   // The cards being made: one, or a batch from an import. The editor shows items[index].
-  const [items, setItems] = useState<DraftItem[]>(() => [blankItem(kit)]);
+  const [items, setItems] = useState<DraftItem[]>(() => [
+    editing
+      ? { design: upgradeDesign(editing.record.design) ?? newDesign(kit), art: null, picture: "", created: false }
+      : blankItem(kit),
+  ]);
+  // Editing: the card as it was opened (once its picture has loaded), to tell whether anything changed.
+  const [openedDesign] = useState(() => items[0].design);
+  const [original, setOriginal] = useState<{ design: CardDesign; art: Blob | null } | null>(() =>
+    editing && !editing.record.art ? { design: openedDesign, art: null } : null,
+  );
+  // Editing: the card's uploaded picture, so saving without changing it doesn't upload it again.
+  const editArt = useRef<{ blob: Blob; url: string } | null>(null);
   const [index, setIndex] = useState(0);
   // The current card's picture, decoded for drawing.
   const [decoded, setDecoded] = useState<Art | null>(null);
-  const [ready, setReady] = useState(false);
+  // An edited card with a picture is ready once the picture has loaded.
+  const [ready, setReady] = useState(() => !!editing && !editing.record.art);
   const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState<string | null>(null);
+  const [progress, setProgress] = useState<string | null>(() => (editing?.record.art ? "Loading the card's picture…" : null));
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<Report | null>(null);
   // Bumped when an icon or font finishes loading, to redraw the preview.
@@ -190,9 +217,37 @@ export function CardMaker({
   const v = design.style;
   const fields = typeFields(design.type);
 
-  // Picks up the draft from last time.
+  // Editing: fetches the card's picture. Otherwise picks up the draft from last time.
+  const editUrl = editing?.record.art ?? null;
+  const editing_ = !!editing;
   useEffect(() => {
     let cancelled = false;
+    if (editing_) {
+      // A card without a picture is ready from the start.
+      if (!editUrl) return;
+      const done = (art: Blob | null) => {
+        if (cancelled) return;
+        setItems((list) => list.map((it, i) => (i === 0 ? { ...it, art } : it)));
+        setOriginal({ design: openedDesign, art });
+        setProgress(null);
+        setReady(true);
+      };
+      fetch(editUrl)
+        .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))
+        .then(
+          (blob) => {
+            editArt.current = { blob, url: editUrl };
+            done(blob);
+          },
+          () => {
+            setError("Couldn't load the card's picture. Upload it again before saving, or save without one.");
+            done(null);
+          },
+        );
+      return () => {
+        cancelled = true;
+      };
+    }
     loadDraft(boardId).then((draft) => {
       if (cancelled) return;
       if (draft) {
@@ -204,16 +259,16 @@ export function CardMaker({
     return () => {
       cancelled = true;
     };
-  }, [boardId]);
+  }, [boardId, editing_, editUrl, openedDesign]);
 
-  // Keeps the draft, a moment after the last change.
+  // Keeps the draft, a moment after the last change. An edited card isn't a draft.
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || editing_) return;
     const t = setTimeout(() => {
       saveDraft(boardId, { items, index });
     }, 400);
     return () => clearTimeout(t);
-  }, [boardId, items, index, ready]);
+  }, [boardId, items, index, ready, editing_]);
 
   // Decodes the current card's picture when it changes (another card, a new upload, a loaded draft).
   const artBlob = item.art;
@@ -390,15 +445,19 @@ export function CardMaker({
 
   // ---- Rules text -----------------------------------------------------------
 
-  function insertKeyword(word: string) {
+  /** Inserts `[Word]` where the cursor was, and the keyword's template after it if given. */
+  function insertKeyword(word: string, template = "") {
     const area = rulesRef.current;
-    const text = `[${word}] `;
+    const text = template ? `[${word}] ${template}` : `[${word}] `;
     const start = area?.selectionStart ?? design.rules.length;
     const end = area?.selectionEnd ?? design.rules.length;
     update({ rules: design.rules.slice(0, start) + text + design.rules.slice(end) });
+    // The template's first X is selected, ready to type the number over.
+    const x = template ? text.search(/\bX\b/) : -1;
     requestAnimationFrame(() => {
       area?.focus();
-      area?.setSelectionRange(start + text.length, start + text.length);
+      if (x >= 0) area?.setSelectionRange(start + x, start + x + 1);
+      else area?.setSelectionRange(start + text.length, start + text.length);
     });
   }
 
@@ -416,7 +475,7 @@ export function CardMaker({
     try {
       await prepare([v.nameFont]);
       const blob = await renderCardBlob(design, kit, { art, icon: loadedImage });
-      const [placed] = await onCreate([{ blob, name: fileNameFor(design.name) }]);
+      const [placed] = await onCreate([{ blob, name: fileNameFor(design.name), design, art: item.art }]);
       if (!placed) return;
       if (!batch) {
         onClose();
@@ -449,7 +508,12 @@ export function CardMaker({
         setProgress(`Drawing card ${n + 1} of ${todo.length}…`);
         const it = items[i];
         const picture = it.art ? (it.art === art?.blob ? art : await decodeArt(it.art)) : null;
-        cards.push({ blob: await renderCardBlob(it.design, kit, { art: picture, icon: loadedImage }), name: fileNameFor(it.design.name) });
+        cards.push({
+          blob: await renderCardBlob(it.design, kit, { art: picture, icon: loadedImage }),
+          name: fileNameFor(it.design.name),
+          design: it.design,
+          art: it.art,
+        });
       }
       setProgress(`Uploading ${todo.length} cards…`);
       const placed = await onCreate(cards);
@@ -467,6 +531,33 @@ export function CardMaker({
     }
   }
 
+  /** Editing: draws the card again and saves it over every copy on the board. */
+  async function saveEdit() {
+    if (!editing || !onSaveEdit) return;
+    setError(null);
+    if (!art && !window.confirm("This card has no picture. Save it anyway?")) return;
+    setBusy(true);
+    try {
+      await prepare([v.nameFont]);
+      const blob = await renderCardBlob(design, kit, { art, icon: loadedImage });
+      // The picture it was opened with is already uploaded.
+      const picture = item.art && item.art === editArt.current?.blob ? editArt.current.url : item.art;
+      if (await onSaveEdit(editing.url, { blob, name: fileNameFor(design.name), design, art: picture })) onClose();
+    } catch (err) {
+      setError(failureText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Closes the dialog, asking first when an edited card has changes that would be lost. */
+  function requestClose() {
+    if (busy) return;
+    const changed = original && (item.design !== original.design || item.art !== original.art);
+    if (editing && changed && !window.confirm("Discard your changes to this card?")) return;
+    onClose();
+  }
+
   function startOver() {
     if (!window.confirm(batch ? `Clear all ${items.length} cards and start a new one?` : "Clear this card and start a new one?")) return;
     setItems([blankItem(kit, design.type)]);
@@ -480,6 +571,10 @@ export function CardMaker({
 
   function importText(text: string) {
     setError(null);
+    if (editing) {
+      setReport({ tone: "error", title: "Importing isn't available while editing a card.", lines: [] });
+      return;
+    }
     const result = parseCards(text, kit);
     if (result.errors.length) {
       setReport({
@@ -597,10 +692,10 @@ export function CardMaker({
     <div
       className="fixed inset-0 z-50 grid place-items-center bg-black/30 p-2 sm:p-4"
       onPointerDown={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose();
+        if (e.target === e.currentTarget) requestClose();
       }}
       onKeyDown={(e) => {
-        if (e.key === "Escape" && !busy) onClose();
+        if (e.key === "Escape") requestClose();
       }}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes("Files")) e.preventDefault();
@@ -613,7 +708,7 @@ export function CardMaker({
       onPaste={(e) => {
         // Pasted JSON imports, unless it's going into a text field.
         const target = e.target as HTMLElement;
-        if (busy || target.closest("input, textarea, select")) return;
+        if (busy || editing || target.closest("input, textarea, select")) return;
         const text = e.clipboardData.getData("text").trim();
         if (text.startsWith("{") || text.startsWith("[")) {
           e.preventDefault();
@@ -629,7 +724,7 @@ export function CardMaker({
       >
         <div className="flex items-center gap-3 border-b border-zinc-200 px-4 py-3">
           <h2 id="card-maker-title" className="text-lg font-semibold">
-            Create a card
+            {editing ? "Edit card" : "Create a card"}
           </h2>
           <div className="ml-auto w-48">
             <Segmented
@@ -642,7 +737,7 @@ export function CardMaker({
               ]}
             />
           </div>
-          <button type="button" onClick={onClose} disabled={busy} aria-label="Close" className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100">
+          <button type="button" onClick={requestClose} disabled={busy} aria-label="Close" className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100">
             <Icon name="close" />
           </button>
         </div>
@@ -1011,23 +1106,7 @@ export function CardMaker({
 
                 <Section
                   title="Rules text"
-                  aside={
-                    <select
-                      value=""
-                      aria-label="Insert a keyword"
-                      onChange={(e) => e.target.value && insertKeyword(e.target.value)}
-                      className="h-7 max-w-44 rounded-md border border-zinc-300 bg-white px-1.5 text-xs text-zinc-700"
-                    >
-                      <option value="">Insert keyword…</option>
-                      {[...kit.keywords]
-                        .sort((a, b) => a.word.localeCompare(b.word))
-                        .map((k) => (
-                          <option key={k.word} value={k.word}>
-                            {k.word}
-                          </option>
-                        ))}
-                    </select>
-                  }
+                  aside={<KeywordPicker keywords={kit.keywords} onInsert={insertKeyword} />}
                 >
                   <textarea
                     ref={rulesRef}
@@ -1082,18 +1161,22 @@ export function CardMaker({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 border-t border-zinc-200 px-4 py-3">
-              <button type="button" onClick={startOver} disabled={busy} className="rounded-lg px-3 py-2 text-sm font-medium text-zinc-600 hover:bg-zinc-100">
-                {batch ? "Clear all" : "New card"}
-              </button>
-              <button
-                type="button"
-                onClick={() => jsonRef.current?.click()}
-                disabled={busy}
-                title="Import cards from a .json file. You can also drop or paste one here."
-                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-zinc-600 hover:bg-zinc-100"
-              >
-                <Icon name="import" className="size-4" /> Import
-              </button>
+              {!editing && (
+                <>
+                  <button type="button" onClick={startOver} disabled={busy} className="rounded-lg px-3 py-2 text-sm font-medium text-zinc-600 hover:bg-zinc-100">
+                    {batch ? "Clear all" : "New card"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => jsonRef.current?.click()}
+                    disabled={busy}
+                    title="Import cards from a .json file. You can also drop or paste one here."
+                    className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-zinc-600 hover:bg-zinc-100"
+                  >
+                    <Icon name="import" className="size-4" /> Import
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 onClick={exportJson}
@@ -1104,19 +1187,33 @@ export function CardMaker({
                 <Icon name="export" className="size-4" /> Export
               </button>
               {(progress || error) && <p className={`min-w-0 flex-1 text-sm ${error && !progress ? "text-red-600" : "text-zinc-600"}`}>{progress ?? error}</p>}
+              {editing && !progress && !error && (
+                <p className="min-w-0 flex-1 text-sm text-zinc-500">Saving changes every copy of this card on the board, in piles and hands too.</p>
+              )}
               <div className="ml-auto flex flex-wrap justify-end gap-2">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={create}
-                  className={
-                    batch
-                      ? "rounded-lg border border-zinc-300 px-3 py-2 text-sm font-medium hover:bg-zinc-50 disabled:opacity-40"
-                      : "rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand-strong disabled:opacity-40"
-                  }
-                >
-                  {busy && !batch ? "Creating…" : batch ? "Create this card" : "Create card"}
-                </button>
+                {editing ? (
+                  <button
+                    type="button"
+                    disabled={busy || !ready}
+                    onClick={saveEdit}
+                    className="rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand-strong disabled:opacity-40"
+                  >
+                    {busy ? "Saving…" : "Save changes"}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={create}
+                    className={
+                      batch
+                        ? "rounded-lg border border-zinc-300 px-3 py-2 text-sm font-medium hover:bg-zinc-50 disabled:opacity-40"
+                        : "rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand-strong disabled:opacity-40"
+                    }
+                  >
+                    {busy && !batch ? "Creating…" : batch ? "Create this card" : "Create card"}
+                  </button>
+                )}
                 {batch && (
                   <button
                     type="button"

@@ -30,3 +30,23 @@ export async function uploadImageFile(file: File, folder: string, payload: strin
   });
   return blob.url;
 }
+
+// Picture types the upload route takes, besides SVG.
+const UPLOAD_TYPES: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" };
+
+/**
+ * A picture as a file the upload route takes: as it is if it can be, else redrawn as a JPEG (for other
+ * picture types, or one over MAX_IMAGE_BYTES). Null if it still doesn't fit.
+ */
+export async function uploadableArt(art: Blob, name: string): Promise<File | null> {
+  const ext = UPLOAD_TYPES[art.type];
+  if (ext && art.size <= MAX_IMAGE_BYTES) return new File([art], `${name}.${ext}`, { type: art.type });
+  const bitmap = await createImageBitmap(art);
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  const jpeg = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+  return jpeg && jpeg.size <= MAX_IMAGE_BYTES ? new File([jpeg], `${name}.jpg`, { type: "image/jpeg" }) : null;
+}

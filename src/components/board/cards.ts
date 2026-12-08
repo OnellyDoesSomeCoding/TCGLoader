@@ -1,4 +1,5 @@
 import { LiveList, LiveMap, type LiveObject } from "@liveblocks/client";
+import type { MadeCardRecord } from "./cardMaker/design";
 import { isSideways } from "./geometry";
 import type { Card, Crop, Finish, ImageLayer } from "./types";
 
@@ -39,6 +40,16 @@ export function pileCards(storage: Root, pileId: string) {
 /** The cards in someone's hand, created if missing. */
 export function handCards(storage: Root, userId: string) {
   return cardList(storage, "hands", userId);
+}
+
+/** How each card from the card maker was made, by image URL, created if missing. */
+export function madeCards(storage: Root) {
+  let map = storage.get("madeCards");
+  if (!map) {
+    map = new LiveMap<string, MadeCardRecord>();
+    storage.set("madeCards", map);
+  }
+  return map;
 }
 
 /** Creates the card maps on boards made before hands and piles existed. Returns true if it did. */

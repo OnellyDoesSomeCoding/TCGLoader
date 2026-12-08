@@ -3,6 +3,7 @@
 import { useSelf, useStorage } from "@liveblocks/react/suspense";
 import { useRef, useState } from "react";
 import { CardImage } from "./CardArt";
+import { Icon } from "./Icon";
 import { LONG_PRESS_MS, TAP_SLOP } from "./touch";
 import type { Card } from "./types";
 
@@ -29,6 +30,8 @@ export function HandTray({
   onFlippedChange,
   faceDown,
   onFaceDownChange,
+  shine,
+  onShineChange,
 }: {
   trayRef: React.RefObject<HTMLDivElement | null>;
   compact: boolean;
@@ -41,6 +44,9 @@ export function HandTray({
   // Cards played from your hand or dragged off a pile land face down, as if Shift were held.
   faceDown: boolean;
   onFaceDownChange: (faceDown: boolean) => void;
+  // Foil and holo cards played from your hand shine as they land, for everyone to see.
+  shine: boolean;
+  onShineChange: (shine: boolean) => void;
 }) {
   const myId = useSelf((me) => me.id);
   const hand = useStorage((root) => root.hands?.[myId]) ?? [];
@@ -135,6 +141,19 @@ export function HandTray({
             }`}
           >
             Face down
+          </button>
+          <button
+            type="button"
+            aria-pressed={shine}
+            onClick={() => onShineChange(!shine)}
+            title={`Foil and holo cards you play from your hand ${shine ? "shine as they land, for everyone. Click to turn off." : "land quietly. Click to make them shine."}`}
+            className={`flex items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-semibold ring-1 transition-colors ${
+              shine ? "bg-amber-100 text-amber-800 ring-amber-300" : "bg-zinc-100 text-zinc-500 ring-zinc-200 hover:text-zinc-700"
+            }`}
+          >
+            <Icon name="sparkle" className="size-3" />
+            {compact ? "" : "Shine"}
+            <span className="sr-only">{compact ? "Shine" : ""} when playing foil and holo cards</span>
           </button>
           {seatSwitch}
           <button type="button" onClick={() => setCollapsed(true)} className="rounded px-2 py-1 hover:bg-zinc-100" title="Hide hand">

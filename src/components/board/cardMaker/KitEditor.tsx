@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { Icon } from "../Icon";
 import { ColorSample, ColorStops, Field, Section, inputClass, smallButton } from "./controls";
-import { DEFAULT_KIT, type CardKit, type ElementDef, type IconSlot, type KeywordDef } from "./design";
+import { DEFAULT_KIT, keywordTemplate, type CardKit, type ElementDef, type IconSlot, type KeywordDef } from "./design";
 import { NAME_FONTS } from "./fonts";
 
 const ICON_SLOTS: { slot: IconSlot; name: string }[] = [
@@ -86,11 +86,14 @@ function WordList({
   onChange,
   placeholder,
   filter,
+  templates = false,
 }: {
   items: KeywordDef[];
   onChange: (items: KeywordDef[]) => void;
   placeholder: string;
   filter: string;
+  // Keywords have a template: what they do, shown when picking one.
+  templates?: boolean;
 }) {
   const q = filter.trim().toLowerCase();
   return (
@@ -122,6 +125,15 @@ function WordList({
             >
               <Icon name="trash" className="size-4" />
             </button>
+            {templates && (
+              <input
+                value={keywordTemplate(item)}
+                placeholder="What it does, e.g. Thorn X Damage back to the attacker"
+                aria-label={`What ${item.word || "the keyword"} does`}
+                onChange={(e) => onChange(items.map((it, j) => (j === i ? { ...it, template: e.target.value } : it)))}
+                className={`${inputClass} basis-full py-1 text-xs`}
+              />
+            )}
           </div>
         ),
       )}
@@ -261,7 +273,7 @@ export function KitEditor({ kit, customized, onSave }: { kit: CardKit; customize
           aside={
             <div className="flex items-center gap-2">
               <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Find…" className={`${inputClass} w-32 py-1 text-xs`} />
-              <button type="button" className={smallButton} onClick={() => update({ keywords: [{ word: "", colors: ["#cc0000"] }, ...draft.keywords] })}>
+              <button type="button" className={smallButton} onClick={() => update({ keywords: [{ word: "", colors: ["#cc0000"], template: "" }, ...draft.keywords] })}>
                 <Icon name="plus" className="size-3.5" /> Keyword
               </button>
             </div>
@@ -269,8 +281,10 @@ export function KitEditor({ kit, customized, onSave }: { kit: CardKit; customize
         >
           <p className="text-xs text-zinc-500">
             <code className="rounded bg-zinc-100 px-1">[Word]</code> in rules text takes these colors. Two or more colors make a gradient.
+            The text under each keyword is what it does: it shows when picking the keyword, and can be inserted with it. Use X for numbers that
+            change from card to card.
           </p>
-          <WordList items={draft.keywords} onChange={(keywords) => update({ keywords })} placeholder="Keyword" filter={filter} />
+          <WordList items={draft.keywords} onChange={(keywords) => update({ keywords })} placeholder="Keyword" filter={filter} templates />
         </Section>
 
         <Section

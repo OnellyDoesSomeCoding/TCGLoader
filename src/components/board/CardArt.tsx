@@ -280,6 +280,88 @@ export function FinishOverlay({ finish, x, y, width, height }: Box & { finish: F
   );
 }
 
+/** How long a CardFlourish plays, in ms. */
+export const FLOURISH_MS = 1100;
+
+const FOIL_SPARKS = ["#ffffff", "#fff3c4", "#fde68a"];
+const HOLO_SPARKS = ["#ff3c8e", "#ffcc33", "#3dffa0", "#33c8ff", "#b45cff"];
+
+/**
+ * Plays once over a foil or holo card as it lands from a hand: a ring of light spreads out from it,
+ * a sheen sweeps across its face and sparkles burst out (rainbow ones for holo). Drawn in board
+ * units over the card's upright box; `id` keeps its clip path and gradient apart from others'.
+ */
+export function CardFlourish({ id, finish, x, y, width, height }: Box & { id: string; finish: Finish }) {
+  const holo = finish === "holo";
+  const short = Math.min(width, height);
+  const cx = x + width / 2;
+  const cy = y + height / 2;
+  const clip = `flourish-clip-${id}`;
+  const band = `flourish-band-${id}`;
+  const sparks = holo ? 12 : 8;
+  const colors = holo ? HOLO_SPARKS : FOIL_SPARKS;
+  return (
+    <g pointerEvents="none">
+      <defs>
+        <clipPath id={clip}>
+          <rect x={x} y={y} width={width} height={height} rx={short * 0.04} />
+        </clipPath>
+        <linearGradient id={band} x1={0} y1={0} x2={1} y2={0}>
+          <stop offset={0} stopColor="white" stopOpacity={0} />
+          <stop offset={0.5} stopColor="white" stopOpacity={holo ? 0.85 : 0.75} />
+          <stop offset={1} stopColor="white" stopOpacity={0} />
+        </linearGradient>
+      </defs>
+      <rect
+        className="flourish-ring"
+        x={x}
+        y={y}
+        width={width}
+        height={height}
+        rx={short * 0.06}
+        fill="none"
+        stroke={holo ? `url(#${HOLO_RAINBOW})` : "#fde68a"}
+        strokeWidth={short * 0.05}
+      />
+      <g clipPath={`url(#${clip})`}>
+        <g transform={`rotate(20 ${cx} ${cy})`}>
+          <rect
+            className="flourish-sweep"
+            x={x - width * 0.75}
+            y={cy - height}
+            width={width * 0.45}
+            height={height * 2}
+            fill={`url(#${band})`}
+            style={{ "--sweep": `${width * 2}px` } as React.CSSProperties}
+          />
+        </g>
+      </g>
+      {Array.from({ length: sparks }, (_, i) => {
+        const angle = (i / sparks) * Math.PI * 2 + 0.3;
+        const cos = Math.cos(angle);
+        const sin = Math.sin(angle);
+        const r = short * (i % 3 === 0 ? 0.09 : 0.06);
+        const travel = short * (i % 2 ? 0.45 : 0.32);
+        return (
+          <path
+            key={i}
+            className="flourish-spark"
+            d={sparklePath(cx + (cos * width) / 2.2, cy + (sin * height) / 2.2, r)}
+            fill={colors[i % colors.length]}
+            style={
+              {
+                "--dx": `${cos * travel}px`,
+                "--dy": `${sin * travel}px`,
+                animationDelay: `${(i % 4) * 40}ms`,
+              } as React.CSSProperties
+            }
+          />
+        );
+      })}
+    </g>
+  );
+}
+
 /** A card's face, with its finish if it has one. For use inside the board's <svg>. */
 export function CardFaceImage({
   card,
