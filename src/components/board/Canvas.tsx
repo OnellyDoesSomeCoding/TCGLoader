@@ -17,7 +17,7 @@ import {
 import { nanoid } from "nanoid";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { EditingCard, MadeCard } from "./cardMaker/CardMakerDialog";
+import type { EditingCard, MadeCard, NewCard } from "./cardMaker/CardMakerDialog";
 import { CARD_PX, type MadeCardRecord } from "./cardMaker/design";
 import {
   MAX_ITEM_CHARS,
@@ -32,7 +32,7 @@ import {
 } from "./backpack";
 import { BACKPACK_MIME, BackpackPanel, useBackpack } from "./BackpackPanel";
 import { BoardHeader } from "./BoardHeader";
-import { CardBackDefs, CardFlourish, CardImage, FLOURISH_MS } from "./CardArt";
+import { CardBackDefs, CardFlourish, CardImage, FLOURISH_MS, preloadImage } from "./CardArt";
 import {
   DEFAULT_PILE_SIZE,
   FINISH_NAMES,
@@ -69,7 +69,6 @@ import {
   rotateLayer,
   rotatePoint,
   screenToWorld,
-  selectionFrame as frameAround,
   strokeHit,
   uprightBox,
   type Frame,
@@ -78,7 +77,7 @@ import { HandTray } from "./HandTray";
 import { Icon } from "./Icon";
 import { LayerView, type Pop } from "./LayerView";
 import { LoadDialog, type LoadOptions } from "./LoadDialog";
-import { Cursors, DraftPath, OthersDrafts, OthersSelections, SelectionBox } from "./Overlays";
+import { Cursors, DraftPath, LiveSelectionBox, OthersDrafts, OthersSelections, PendingCard } from "./Overlays";
 import { PackRip } from "./PackArt";
 import { PackEditor } from "./PackEditor";
 import { MAX_PACK_COPIES, addToPack, newPack, packCards, ringAround, rollPack } from "./packs";
@@ -213,6 +212,12 @@ const seatKey = (boardId: string) => `tcg-seat:${boardId}`;
 // Whether foil and holo cards you play from your hand shine as they land. Remembered in this browser.
 const SHINE_KEY = "tcg-play-shine";
 
+/**
+ * A card from the card maker on its way to the board, shown only to whoever made it. `blob` is the card
+ * once drawn and `preview` its object URL; `failed` says why it didn't make it, if it didn't.
+ */
+type PendingMadeCard = { key: string; card: NewCard; blob: Blob | null; preview: string | null; failed: string | null; box: XYWH };
+
 function initialShine() {
   try {
     return localStorage.getItem(SHINE_KEY) !== "off";
@@ -318,6 +323,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
   const notes = board.mode === "notes";
   const rootRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
+  const shinePaused = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const sheetInputRef = useRef<HTMLInputElement>(null);
   const loadInputRef = useRef<HTMLInputElement>(null);
@@ -358,14 +364,21 @@ export function Canvas({ board }: { board: BoardInfo }) {
   const [pops, setPops] = useState<ReadonlyMap<string, Pop>>(() => new Map());
   // Foil and holo cards just played from someone's hand, shining as they land, by card layer id.
   const [landings, setLandings] = useState<ReadonlyMap<string, { key: string; finish: Finish; box: XYWH }>>(() => new Map());
+  const [pendingCards, setPendingCards] = useState<PendingMadeCard[]>([]);
+  // Leaving while a made card is still on its way would lose it.
+  const creatingCards = pendingCards.some((p) => !p.failed);
+  useEffect(() => {
+    if (!creatingCards) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [creatingCards]);
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
-  const [handDrag, setHandDrag] = useState<{
-    index: number;
-    card: Card;
-    x: number;
-    y: number;
-    faceDown: boolean;
-  } | null>(null);
+  // The card being dragged out of your hand. Its ghost follows the pointer through handGhost and
+  // handGhostAt, not state, so dragging it doesn't redraw the whole board on every move.
+  const [handDrag, setHandDrag] = useState<{ index: number; card: Card; faceDown: boolean } | null>(null);
+  const handGhost = useRef<HTMLDivElement | null>(null);
+  const handGhostAt = useRef({ x: 0, y: 0 });
   // Touch stand-ins for Shift: add to the selection, and play cards from your hand or piles face down.
   const [multiSelect, setMultiSelect] = useState(false);
   const [playFaceDown, setPlayFaceDown] = useState(false);
@@ -409,17 +422,9 @@ export function Canvas({ board }: { board: BoardInfo }) {
 
   // ---- Derived selection info -------------------------------------------
 
-  const storedFrame = useStorage(
-    useCallback(
-      (root) =>
-        frameAround(selection.map((id) => root.layers[id]).filter((l) => l !== undefined)),
-      [selection],
-    ),
-    shallow,
-  );
-  // While turning, the box turns as one, even when it's around several layers.
+  // While turning, the box turns as one, even when it's around several layers. Otherwise the box
+  // (LiveSelectionBox) follows the selection in storage itself, so a drag doesn't redraw the board.
   const [turningFrame, setTurningFrame] = useState<Frame | null>(null);
-  const selectionFrame = turningFrame ?? storedFrame;
 
   // With a locked layer selected, nothing about the selection can change until it's unlocked.
   const selectionLocked = useStorage(
@@ -1812,55 +1817,107 @@ export function Canvas({ board }: { board: BoardInfo }) {
   async function saveEditedCard(oldUrl: string, card: MadeCard): Promise<boolean> {
     const [url, art] = await uploadMadeCard(card);
     if (!url) return false;
+    // Loaded before the swap, so the copies don't go blank while the new image downloads.
+    await preloadImage(url);
     const copies = replaceMadeCard(oldUrl, url, { design: card.design, art });
     setNotice(copies > 1 ? `Card updated: all ${copies} copies.` : "Card updated.");
     return true;
   }
 
   /**
-   * Uploads cards made with the card maker and places them in the middle of the screen, in rows of
-   * MADE_CARDS_PER_ROW, as one undo step. Returns which cards were placed (an upload can fail).
+   * Puts cards from the card maker on the board: at once as placeholders (only you see them), in rows
+   * of MADE_CARDS_PER_ROW in the middle of the screen, then for real once they're drawn and uploaded.
    */
-  async function addMadeCards(cards: MadeCard[]): Promise<boolean[]> {
-    const urls: (string | null)[] = cards.map(() => null);
-    const arts: (string | null)[] = cards.map(() => null);
-    // A few at a time, so a big batch doesn't start hundreds of uploads at once.
+  function addMadeCards(cards: NewCard[]) {
+    const { width, height } = cardSizeFor(CARD_PX.width, CARD_PX.height);
+    const center = viewportCenter();
+    const columns = Math.min(MADE_CARDS_PER_ROW, cards.length);
+    const rows = Math.ceil(cards.length / columns);
+    const left = center.x - (columns * width + (columns - 1) * CARD_SPACING) / 2;
+    const top = center.y - (rows * height + (rows - 1) * CARD_SPACING) / 2;
+    const added = cards.map(
+      (card, i): PendingMadeCard => ({
+        key: nanoid(),
+        card,
+        blob: null,
+        preview: null,
+        failed: null,
+        box: {
+          x: left + (i % columns) * (width + CARD_SPACING),
+          y: top + Math.floor(i / columns) * (height + CARD_SPACING),
+          width,
+          height,
+        },
+      }),
+    );
+    setPendingCards((list) => [...list, ...added]);
+    setTool("select");
+    finishMadeCards(added);
+  }
+
+  /**
+   * Draws and uploads placeholder cards, a few at a time, then swaps the ones that made it for real
+   * cards, as one undo step. The rest stay as placeholders that say what went wrong.
+   */
+  async function finishMadeCards(cards: PendingMadeCard[]) {
+    const done: [PendingMadeCard, string, MadeCardRecord][] = [];
+    const failed = new Map<string, string>();
     let next = 0;
-    async function uploadNext() {
+    async function finishNext() {
       while (next < cards.length) {
-        const i = next++;
-        [urls[i], arts[i]] = await uploadMadeCard(cards[i]);
+        const pending = cards[next++];
+        let blob = pending.blob;
+        if (!blob) {
+          try {
+            blob = await pending.card.blob;
+          } catch {
+            failed.set(pending.key, "Couldn't draw this card");
+            continue;
+          }
+          const drawn = blob;
+          const preview = URL.createObjectURL(drawn);
+          setPendingCards((list) => list.map((p) => (p.key === pending.key ? { ...p, blob: drawn, preview } : p)));
+        }
+        const [url, art] = await uploadMadeCard({ ...pending.card, blob });
+        if (!url) {
+          failed.set(pending.key, "Couldn't upload this card");
+          continue;
+        }
+        await preloadImage(url);
+        done.push([pending, url, { design: pending.card.design, art }]);
       }
     }
-    await Promise.all(Array.from({ length: Math.min(MADE_CARD_UPLOADS, cards.length) }, uploadNext));
-    const placed = urls.flatMap((url, i): [string, MadeCardRecord][] => (url ? [[url, { design: cards[i].design, art: arts[i] }]] : []));
-    if (placed.length > 0) {
-      const { width, height } = cardSizeFor(CARD_PX.width, CARD_PX.height);
-      const center = viewportCenter();
-      const columns = Math.min(MADE_CARDS_PER_ROW, placed.length);
-      const rows = Math.ceil(placed.length / columns);
-      const left = center.x - (columns * width + (columns - 1) * CARD_SPACING) / 2;
-      const top = center.y - (rows * height + (rows - 1) * CARD_SPACING) / 2;
+    await Promise.all(Array.from({ length: Math.min(MADE_CARD_UPLOADS, cards.length) }, finishNext));
+    // In the order they were laid out, so they stack the same way.
+    done.sort((a, b) => cards.indexOf(a[0]) - cards.indexOf(b[0]));
+    if (done.length > 0) {
       placeMadeCards(
-        placed.map(([url], i): [string, Layer] => [
-          nanoid(),
-          {
-            type: "image",
-            url,
-            x: left + (i % columns) * (width + CARD_SPACING),
-            y: top + Math.floor(i / columns) * (height + CARD_SPACING),
-            width,
-            height,
-          },
-        ]),
-        placed,
+        done.map(([pending, url]): [string, Layer] => [nanoid(), { type: "image", url, ...pending.box }]),
+        done.map(([, url, record]) => [url, record]),
       );
-      setTool("select");
     }
-    const failed = cards.length - placed.length;
-    if (failed === 0) setNotice(cards.length === 1 ? "Card created." : `${cards.length} cards created.`);
-    else if (cards.length > 1) setNotice(`${placed.length} of ${cards.length} cards created; ${failed} couldn't be uploaded.`);
-    return urls.map((url) => url !== null);
+    const placed = new Set(done.map(([pending]) => pending.key));
+    setPendingCards((list) => {
+      for (const p of list) if (placed.has(p.key) && p.preview) URL.revokeObjectURL(p.preview);
+      return list.flatMap((p) => (placed.has(p.key) ? [] : failed.has(p.key) ? [{ ...p, failed: failed.get(p.key)! }] : [p]));
+    });
+    if (failed.size === 0) setNotice(cards.length === 1 ? "Card created." : `${cards.length} cards created.`);
+    else if (cards.length > 1) setNotice(`${done.length} of ${cards.length} cards created. Retry the others on the board.`);
+  }
+
+  function retryMadeCard(key: string) {
+    const pending = pendingCards.find((p) => p.key === key);
+    if (!pending?.blob) return;
+    const retry = { ...pending, failed: null };
+    setPendingCards((list) => list.map((p) => (p.key === key ? retry : p)));
+    finishMadeCards([retry]);
+  }
+
+  function dropMadeCard(key: string) {
+    setPendingCards((list) => {
+      for (const p of list) if (p.key === key && p.preview) URL.revokeObjectURL(p.preview);
+      return list.filter((p) => p.key !== key);
+    });
   }
 
   /** Uploads every sheet, cuts them and stacks all the cards in a new pile centered on `at`. */
@@ -1980,8 +2037,20 @@ export function Canvas({ board }: { board: BoardInfo }) {
   }
 
   /** Drops what one finger was doing when a second one lands. Moves already made stay. */
+  /**
+   * Freezes (or restarts) the foil and holo shine on the board. It's frozen while something is dragged,
+   * so the browser only has to redraw what moves, not every shiny card, on each frame.
+   */
+  function pauseShine(paused: boolean) {
+    if (shinePaused.current === paused) return;
+    shinePaused.current = paused;
+    if (paused) svgRef.current?.pauseAnimations();
+    else svgRef.current?.unpauseAnimations();
+  }
+
   function cancelGesture() {
     clearTimeout(longPressTimer.current);
+    pauseShine(false);
     const g = gesture.current;
     gesture.current = { mode: "idle" };
     switch (g.mode) {
@@ -2136,6 +2205,12 @@ export function Canvas({ board }: { board: BoardInfo }) {
     gesture.current = { mode: "pilePress", pileId: id, origin: toWorld(e), shift: e.shiftKey };
   }
 
+  /** Puts the hand-drag ghost (when it's showing) under the pointer. */
+  function moveHandGhost(ghost: HTMLDivElement | null) {
+    handGhost.current = ghost;
+    if (ghost) ghost.style.transform = `translate(${handGhostAt.current.x}px, ${handGhostAt.current.y}px)`;
+  }
+
   /** Dragging a card out of your hand: onto the board (Shift = face down) or onto a pile. */
   function onHandCardPointerDown(e: React.PointerEvent, index: number, card: Card) {
     if (e.button !== 0) return;
@@ -2144,6 +2219,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
     const startY = e.clientY;
     const touch = e.pointerType === "touch";
     let dragging = false;
+    let shownFaceDown = false;
     let drop: DropTarget | null = null;
 
     const move = (ev: PointerEvent) => {
@@ -2154,11 +2230,16 @@ export function Canvas({ board }: { board: BoardInfo }) {
         // A finger moving sideways scrolls the hand; the browser cancels this drag when it does.
         if (touch && Math.abs(dx) > Math.abs(dy)) return;
       }
+      const faceDown = ev.shiftKey || playFaceDown;
+      if (!dragging || faceDown !== shownFaceDown) setHandDrag({ index, card, faceDown });
+      if (!dragging) pauseShine(true);
       dragging = true;
+      shownFaceDown = faceDown;
+      handGhostAt.current = { x: ev.clientX, y: ev.clientY };
+      moveHandGhost(handGhost.current);
       const p = toWorld(ev);
       cursorRef.current = p;
       updateMyPresence({ cursor: p });
-      setHandDrag({ index, card, x: ev.clientX, y: ev.clientY, faceDown: ev.shiftKey || playFaceDown });
       const next = isOverHand(ev.clientX, ev.clientY) ? null : dropTargetAt(ev.clientX, ev.clientY, p, []);
       if (!sameDrop(next, drop)) {
         drop = next;
@@ -2171,6 +2252,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
       window.removeEventListener("pointercancel", end);
       setHandDrag(null);
       setDropTarget(null);
+      pauseShine(false);
       // Released back over the hand (or cancelled): nothing happens.
       if (!dragging || ev.type === "pointercancel" || isOverHand(ev.clientX, ev.clientY)) return;
       if (drop?.kind === "backpack") saveToBackpack(dataFromCard(card), false);
@@ -2192,8 +2274,8 @@ export function Canvas({ board }: { board: BoardInfo }) {
     window.addEventListener("pointercancel", end);
   }
 
-  function onHandlePointerDown(e: React.PointerEvent, handle: Handle) {
-    if (e.button !== 0 || !selectionFrame) return;
+  function onHandlePointerDown(e: React.PointerEvent, handle: Handle, frame: Frame) {
+    if (e.button !== 0) return;
     e.stopPropagation();
     capture(e);
     const layers = snapshotSelection();
@@ -2201,7 +2283,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
     gesture.current = {
       mode: "resizing",
       handle,
-      frame: selectionFrame,
+      frame,
       layers,
       keepAspect: Object.values(layers).some((l) => KEEP_ASPECT_TYPES.includes(l.type)),
     };
@@ -2212,14 +2294,14 @@ export function Canvas({ board }: { board: BoardInfo }) {
     return (Math.atan2(p.y - frame.cy, p.x - frame.cx) * 180) / Math.PI;
   }
 
-  function onRotatePointerDown(e: React.PointerEvent) {
-    if (e.button !== 0 || !selectionFrame) return;
+  function onRotatePointerDown(e: React.PointerEvent, frame: Frame) {
+    if (e.button !== 0) return;
     e.stopPropagation();
     capture(e);
     const layers = snapshotSelection();
     history.pause();
-    gesture.current = { mode: "rotating", frame: selectionFrame, startAngle: angleFrom(selectionFrame, toWorld(e)), layers };
-    setTurningFrame(selectionFrame);
+    gesture.current = { mode: "rotating", frame, startAngle: angleFrom(frame, toWorld(e)), layers };
+    setTurningFrame(frame);
   }
 
   function onPointerMove(e: React.PointerEvent) {
@@ -2263,6 +2345,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
       }
       case "translating":
         if (g.locked) break;
+        pauseShine(true);
         translateSelection(p.x - g.last.x, p.y - g.last.y);
         g.last = p;
         if (g.backpack || g.drops.cards || g.drops.piles) {
@@ -2354,6 +2437,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
       return;
     }
     gesture.current = { mode: "idle" };
+    pauseShine(false);
     // A cancelled touch (the browser took it over) isn't a tap.
     const lifted = e.type === "pointerup";
 
@@ -2929,6 +3013,18 @@ export function Canvas({ board }: { board: BoardInfo }) {
               <CardFlourish id={key} finish={finish} {...box} />
             </g>
           ))}
+          {pendingCards.map((p) => (
+            <PendingCard
+              key={p.key}
+              box={p.box}
+              preview={p.preview}
+              failed={p.failed}
+              zoom={camera.zoom}
+              flipped={camera.flipped}
+              onRetry={p.blob ? () => retryMadeCard(p.key) : undefined}
+              onRemove={() => dropMadeCard(p.key)}
+            />
+          ))}
           {rips.map(({ key, pack }) => {
             // Turned like the pack was, and upright for Player 2.
             const turn = (pack.rotation ?? 0) + (camera.flipped ? 180 : 0);
@@ -2942,14 +3038,14 @@ export function Canvas({ board }: { board: BoardInfo }) {
             );
           })}
           <OthersSelections zoom={camera.zoom} />
-          {selectionFrame && !editingId && (
-            <SelectionBox
-              frame={selectionFrame}
+          {selection.length > 0 && !editingId && (
+            <LiveSelectionBox
+              selection={selection}
+              turningFrame={turningFrame}
               zoom={camera.zoom}
               flipped={camera.flipped}
               showHandles={tool === "select"}
               locked={selectionLocked}
-              angle={turningFrame?.rotation ?? null}
               onHandlePointerDown={onHandlePointerDown}
               onRotatePointerDown={onRotatePointerDown}
             />
@@ -3065,10 +3161,11 @@ export function Canvas({ board }: { board: BoardInfo }) {
 
       {handDrag && (
         <div
-          className="pointer-events-none fixed z-40 opacity-90 drop-shadow-xl"
+          className="pointer-events-none fixed z-40 opacity-90 drop-shadow-xl will-change-transform"
+          ref={moveHandGhost}
           style={{
-            left: handDrag.x - (handDrag.card.width * camera.zoom) / 2,
-            top: handDrag.y - (handDrag.card.height * camera.zoom) / 2,
+            left: -(handDrag.card.width * camera.zoom) / 2,
+            top: -(handDrag.card.height * camera.zoom) / 2,
           }}
         >
           <CardImage

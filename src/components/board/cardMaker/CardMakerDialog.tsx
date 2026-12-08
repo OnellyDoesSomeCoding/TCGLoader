@@ -39,6 +39,9 @@ import { artRect, drawCard, loadImage, loadedImage, renderCardBlob, type ArtImag
  */
 export type MadeCard = { blob: Blob; name: string; design: CardDesign; art: Blob | string | null };
 
+/** A card handed over to be put on the board, still being drawn: `blob` resolves once it is. */
+export type NewCard = Omit<MadeCard, "blob"> & { blob: Promise<Blob> };
+
 /** A card from the card maker, already on the board, opened to edit. `url` is its image. */
 export type EditingCard = { url: string; record: MadeCardRecord };
 
@@ -152,8 +155,8 @@ function allIconUrls(kit: CardKit) {
 type DialogProps = {
   boardId: string;
   onClose: () => void;
-  // Uploads and places the cards. Resolves which ones were placed (a failed upload says why).
-  onCreate: (cards: MadeCard[]) => Promise<boolean[]>;
+  // Puts the cards on the board: right away as placeholders, then for real once they're uploaded.
+  onCreate: (cards: NewCard[]) => void;
   // Set to edit a card already on the board instead of making new ones. Drafts are left alone.
   editing?: EditingCard;
   // Uploads the edited card and puts it in place of every copy of `url`. Resolves whether it did.
@@ -467,68 +470,47 @@ export function CardMaker({
     await Promise.all([loadFonts(fonts), ...allIconUrls(kit).map((url) => loadImage(url).catch(() => null))]);
   }
 
-  /** Creates the current card. A single card closes the dialog; in a batch, the next card comes up. */
-  async function create() {
+  /**
+   * Creates the current card. It's drawn and uploaded after the dialog lets go of it, with a placeholder
+   * on the board meanwhile. A single card closes the dialog; in a batch, the next card comes up.
+   */
+  function create() {
     setError(null);
     if (!art && !window.confirm("This card has no picture. Create it anyway?")) return;
-    setBusy(true);
-    try {
-      await prepare([v.nameFont]);
-      const blob = await renderCardBlob(design, kit, { art, icon: loadedImage });
-      const [placed] = await onCreate([{ blob, name: fileNameFor(design.name), design, art: item.art }]);
-      if (!placed) return;
-      if (!batch) {
-        onClose();
-        return;
-      }
-      const at = index;
-      setItems((list) => list.map((it, i) => (i === at ? { ...it, created: true } : it)));
-      const next = items.findIndex((it, i) => i > at && !it.created);
-      if (next >= 0) setIndex(next);
-    } catch (err) {
-      setError(failureText(err));
-    } finally {
-      setBusy(false);
+    const blob = prepare([v.nameFont]).then(() => renderCardBlob(design, kit, { art, icon: loadedImage }));
+    onCreate([{ blob, name: fileNameFor(design.name), design, art: item.art }]);
+    if (!batch) {
+      onClose();
+      return;
     }
+    const at = index;
+    setItems((list) => list.map((it, i) => (i === at ? { ...it, created: true } : it)));
+    const next = items.findIndex((it, i) => i > at && !it.created);
+    if (next >= 0) setIndex(next);
   }
 
   /** Creates every card in the batch not yet on the board (or all of them again, if they all are). */
-  async function createAll() {
+  function createAll() {
     setError(null);
     const pending = items.flatMap((it, i) => (it.created ? [] : [i]));
     if (pending.length === 0 && !window.confirm(`All ${items.length} cards are already on the board. Create them all again?`)) return;
     const todo = pending.length ? pending : items.map((_, i) => i);
     const bare = todo.filter((i) => !items[i].art).length;
     if (bare && !window.confirm(`${bare === todo.length ? "None of these cards have" : `${bare} of these ${todo.length} cards have`} no picture. Create them anyway?`)) return;
-    setBusy(true);
-    try {
-      await prepare([...new Set(todo.map((i) => items[i].design.style.nameFont))]);
-      const cards: MadeCard[] = [];
-      for (const [n, i] of todo.entries()) {
-        setProgress(`Drawing card ${n + 1} of ${todo.length}…`);
-        const it = items[i];
-        const picture = it.art ? (it.art === art?.blob ? art : await decodeArt(it.art)) : null;
-        cards.push({
-          blob: await renderCardBlob(it.design, kit, { art: picture, icon: loadedImage }),
-          name: fileNameFor(it.design.name),
-          design: it.design,
-          art: it.art,
-        });
-      }
-      setProgress(`Uploading ${todo.length} cards…`);
-      const placed = await onCreate(cards);
-      setItems((list) => list.map((it, i) => (placed[todo.indexOf(i)] ? { ...it, created: true } : it)));
-      if (placed.every(Boolean)) onClose();
-      else {
-        const failed = placed.filter((p) => !p).length;
-        setError(`${failed === 1 ? "1 card" : `${failed} cards`} couldn't be uploaded. Create all again to retry ${failed === 1 ? "it" : "them"}.`);
-      }
-    } catch (err) {
-      setError(failureText(err));
-    } finally {
-      setBusy(false);
-      setProgress(null);
-    }
+    const current = art;
+    // Drawn one after another, so a big batch doesn't hold every picture in memory at once.
+    let previous: Promise<unknown> = prepare([...new Set(todo.map((i) => items[i].design.style.nameFont))]);
+    const cards = todo.map((i): NewCard => {
+      const it = items[i];
+      const blob = previous.then(async () => {
+        const picture = it.art ? (it.art === current?.blob ? current : await decodeArt(it.art)) : null;
+        return renderCardBlob(it.design, kit, { art: picture, icon: loadedImage });
+      });
+      previous = blob.catch(() => {});
+      return { blob, name: fileNameFor(it.design.name), design: it.design, art: it.art };
+    });
+    onCreate(cards);
+    onClose();
   }
 
   /** Editing: draws the card again and saves it over every copy on the board. */
@@ -1211,7 +1193,7 @@ export function CardMaker({
                         : "rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand-strong disabled:opacity-40"
                     }
                   >
-                    {busy && !batch ? "Creating…" : batch ? "Create this card" : "Create card"}
+                    {batch ? "Create this card" : "Create card"}
                   </button>
                 )}
                 {batch && (
@@ -1221,7 +1203,7 @@ export function CardMaker({
                     onClick={createAll}
                     className="rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand-strong disabled:opacity-40"
                   >
-                    {busy ? "Working…" : items.some((it) => !it.created) ? `Create all (${items.filter((it) => !it.created).length})` : "Create all again"}
+                    {items.some((it) => !it.created) ? `Create all (${items.filter((it) => !it.created).length})` : "Create all again"}
                   </button>
                 )}
               </div>

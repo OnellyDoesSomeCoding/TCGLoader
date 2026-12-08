@@ -1,7 +1,7 @@
 "use client";
 
 import { shallow, useStorage } from "@liveblocks/react/suspense";
-import { useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { Card, Crop, Finish, PileLayer } from "./types";
 
 // The source image is stretched over a 1000×1000 box so a crop in fractions
@@ -441,6 +441,16 @@ export function CardImage({
   );
 }
 
+/** Loads an image into the browser's cache, so whatever shows it next appears at once. Never rejects. */
+export function preloadImage(url: string) {
+  const img = new Image();
+  img.src = url;
+  return img.decode().catch(() => {});
+}
+
+// How many cards under a pile's top are loaded ahead, so taking or drawing the top shows the next at once.
+const PRELOAD_UNDER_TOP = 3;
+
 export function PileView({
   id,
   layer,
@@ -462,6 +472,16 @@ export function PileView({
     const cards = root.piles?.[id];
     return { count: cards?.length ?? 0, top: cards && cards.length > 0 ? cards[cards.length - 1] : null };
   }, shallow);
+  // One string, so it only changes when those cards do.
+  const upcoming = useStorage((root) =>
+    (root.piles?.[id] ?? [])
+      .slice(-1 - PRELOAD_UNDER_TOP, -1)
+      .map((card) => card.url)
+      .join("\n"),
+  );
+  useEffect(() => {
+    for (const url of new Set(upcoming.split("\n"))) if (url) preloadImage(url);
+  }, [upcoming]);
 
   const { x, y, width, height } = layer;
   const radius = Math.min(width, height) * 0.06;

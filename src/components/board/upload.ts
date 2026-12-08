@@ -33,20 +33,36 @@ export async function uploadImageFile(file: File, folder: string, payload: strin
 
 // Picture types the upload route takes, besides SVG.
 const UPLOAD_TYPES: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" };
+// A card's picture at most this big is uploaded as it is, if it's a JPEG or WebP. Anything else is redrawn
+// as a WebP, which is usually a fraction of the size of a PNG and so uploads (and loads) much sooner.
+const SMALL_ART_BYTES = 1024 * 1024;
 
 /**
- * A picture as a file the upload route takes: as it is if it can be, else redrawn as a JPEG (for other
- * picture types, or one over MAX_IMAGE_BYTES). Null if it still doesn't fit.
+ * A card's picture as a small file the upload route takes: as it is when it's already a small JPEG or
+ * WebP, else redrawn as a WebP (a JPEG where the browser can't write WebP). Null if it still doesn't fit.
  */
 export async function uploadableArt(art: Blob, name: string): Promise<File | null> {
   const ext = UPLOAD_TYPES[art.type];
-  if (ext && art.size <= MAX_IMAGE_BYTES) return new File([art], `${name}.${ext}`, { type: art.type });
-  const bitmap = await createImageBitmap(art);
+  if ((art.type === "image/jpeg" || art.type === "image/webp") && art.size <= SMALL_ART_BYTES) {
+    return new File([art], `${name}.${ext}`, { type: art.type });
+  }
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(art);
+  } catch {
+    return ext && art.size <= MAX_IMAGE_BYTES ? new File([art], `${name}.${ext}`, { type: art.type }) : null;
+  }
   const canvas = document.createElement("canvas");
   canvas.width = bitmap.width;
   canvas.height = bitmap.height;
   canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
   bitmap.close();
-  const jpeg = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
-  return jpeg && jpeg.size <= MAX_IMAGE_BYTES ? new File([jpeg], `${name}.jpg`, { type: "image/jpeg" }) : null;
+  const encode = (type: string, quality: number) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
+  let small = await encode("image/webp", 0.86);
+  // Browsers that can't write WebP hand back a PNG instead.
+  if (!small || small.type !== "image/webp") small = await encode("image/jpeg", 0.88);
+  // Keep the original when redrawing didn't help (an already well-packed picture).
+  if (ext && art.size <= MAX_IMAGE_BYTES && (!small || small.size >= art.size)) return new File([art], `${name}.${ext}`, { type: art.type });
+  if (!small || small.size > MAX_IMAGE_BYTES) return null;
+  return new File([small], `${name}.${small.type === "image/webp" ? "webp" : "jpg"}`, { type: small.type });
 }
