@@ -17,8 +17,9 @@ import {
 import { nanoid } from "nanoid";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { EditingCard, MadeCard, NewCard } from "./cardMaker/CardMakerDialog";
-import { CARD_PX, type MadeCardRecord } from "./cardMaker/design";
+import type { NewCard } from "./cardMaker/CardMakerDialog";
+import { copyCardsJson } from "./cardMaker/copyJson";
+import { CARD_PX, kitOrDefault, type CardKit, type MadeCardRecord } from "./cardMaker/design";
 import {
   MAX_ITEM_CHARS,
   MAX_ITEM_NAME,
@@ -84,7 +85,7 @@ import { MAX_PACK_COPIES, addToPack, newPack, packCards, ringAround, rollPack } 
 import { toggleTask } from "./MarkdownText";
 import { PileBrowser } from "./PileBrowser";
 import { MAX_PDF_BYTES, MAX_PDF_PAGES, PDF_TYPE, isPdf, renderPdfPages } from "./pdf";
-import { MAX_IMAGE_BYTES, imageSize, uploadImageFile, uploadableArt } from "./upload";
+import { MAX_IMAGE_BYTES, imageSize, uploadImageFile } from "./upload";
 import { ShareDialog, type BoardInfo } from "./ShareDialog";
 import { StyleBar, Toolbar, type ContextAction, type StyleControls } from "./Toolbar";
 import {
@@ -352,8 +353,6 @@ export function Canvas({ board }: { board: BoardInfo }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [cutTargetId, setCutTargetId] = useState<string | null>(null);
   const [cardMakerOpen, setCardMakerOpen] = useState(false);
-  // A card from the card maker, opened in it to edit.
-  const [editCard, setEditCard] = useState<EditingCard | null>(null);
   // Images picked for "Load", waiting in the load dialog.
   const [loadFiles, setLoadFiles] = useState<File[] | null>(null);
   // The pile being looked through. `insert`: opened to put a card from your hand into it.
@@ -477,12 +476,17 @@ export function Canvas({ board }: { board: BoardInfo }) {
     ),
   );
 
-  // The selected card's image URL, when it's one card from the card maker (so it can be edited).
-  const selectedMadeUrl = useStorage(
+  // The selected cards from the card maker (so their JSON can be copied): each card's image URL once,
+  // one per line, in the order they were selected.
+  const selectedMadeUrls = useStorage(
     useCallback(
       (root) => {
-        const l = selection.length === 1 ? root.layers[selection[0]] : undefined;
-        return l?.type === "image" && root.madeCards?.[l.url] ? l.url : null;
+        const urls = new Set<string>();
+        for (const id of selection) {
+          const l = root.layers[id];
+          if (l?.type === "image" && root.madeCards?.[l.url]) urls.add(l.url);
+        }
+        return [...urls].join("\n");
       },
       [selection],
     ),
@@ -1742,34 +1746,33 @@ export function Canvas({ board }: { board: BoardInfo }) {
     return id;
   }
 
-  /**
-   * Uploads a card from the card maker and its picture (so the card can be edited later). Resolves the
-   * card's URL, or null if it couldn't be uploaded, and the picture's, or null if there's none or it
-   * couldn't be (the card is still placed; it just has no picture when edited).
-   */
-  async function uploadMadeCard({ blob, name, art }: MadeCard): Promise<[string | null, string | null]> {
-    const card = new File([blob], `${name}.${blob.type === "image/webp" ? "webp" : "png"}`, { type: blob.type });
-    return Promise.all([uploadImage(card), typeof art === "string" ? art : art ? uploadArt(art, name) : null]);
+  /** Uploads a card image from the card maker. Resolves its URL, or null if it couldn't be uploaded. */
+  function uploadMadeCard(blob: Blob, name: string): Promise<string | null> {
+    return uploadImage(new File([blob], `${name}.${blob.type === "image/webp" ? "webp" : "png"}`, { type: blob.type }));
   }
 
-  /** Uploads a made card's picture, quietly: it's a convenience, so a failure doesn't stop the card. */
-  async function uploadArt(art: Blob, name: string): Promise<string | null> {
-    setUploads((n) => n + 1);
+  /** How the cards at `urls` were made, and the board's kit, to copy them as JSON. Changes nothing. */
+  const madeCardDesigns = useMutation(({ storage }, urls: readonly string[]) => {
+    const made = storage.get("madeCards");
+    const designs = urls.flatMap((url) => {
+      const record = made?.get(url);
+      return record ? [record.design] : [];
+    });
+    return { designs, kit: kitOrDefault(storage.get("cardKit") as CardKit | undefined) };
+  }, []);
+
+  /** Copies the selected cards from the card maker to the clipboard as card JSON, without pictures. */
+  async function copySelectedCardsJson(urls: readonly string[]) {
+    const { designs, kit } = madeCardDesigns(urls);
+    if (designs.length === 0) return;
     try {
-      const file = await uploadableArt(art, `${name}-art`);
-      return file ? await uploadImageFile(file, `boards/${board.id}/art`, board.id) : null;
+      await copyCardsJson(designs, kit);
+      setNotice(
+        `${designs.length === 1 ? "Card" : `${designs.length} cards`} copied as JSON. Paste into Create a card to make ${designs.length === 1 ? "a new card" : "new cards"} from ${designs.length === 1 ? "it" : "them"}.`,
+      );
     } catch {
-      return null;
-    } finally {
-      setUploads((n) => n - 1);
+      setNotice("Couldn't copy to the clipboard. The browser didn't allow it.");
     }
-  }
-
-  const madeCardRecord = useMutation(({ storage }, url: string) => storage.get("madeCards")?.get(url) ?? null, []);
-
-  function openCardEditor(url: string) {
-    const record = madeCardRecord(url);
-    if (record) setEditCard({ url, record });
   }
 
   /** Puts made cards' layers on the board and remembers how each was made, as one undo step. */
@@ -1785,44 +1788,6 @@ export function Canvas({ board }: { board: BoardInfo }) {
     },
     [],
   );
-
-  /**
-   * Puts an edited card in place of every copy of the card at `oldUrl`: on the board, in piles, in
-   * hands and in packs. Everything else about each copy (where it is, its finish, face down) stays.
-   * Returns how many copies changed.
-   */
-  const replaceMadeCard = useMutation(({ storage }, oldUrl: string, newUrl: string, record: MadeCardRecord) => {
-    madeCards(storage).set(newUrl, record);
-    let copies = 0;
-    for (const layer of storage.get("layers").values()) {
-      if (layer.get("type") === "image" && (layer as LiveObject<ImageLayer>).get("url") === oldUrl) {
-        (layer as LiveObject<ImageLayer>).set("url", newUrl);
-        copies++;
-      }
-    }
-    for (const key of ["piles", "hands", "packs"] as const) {
-      for (const list of storage.get(key)?.values() ?? []) {
-        // Over a copy, since the list changes along the way.
-        list.toJSON().forEach((card: Card, i: number) => {
-          if (card.url !== oldUrl) return;
-          list.set(i, { ...card, url: newUrl });
-          copies++;
-        });
-      }
-    }
-    return copies;
-  }, []);
-
-  /** Uploads an edited card and saves it over every copy of the card at `oldUrl`. Resolves whether it did. */
-  async function saveEditedCard(oldUrl: string, card: MadeCard): Promise<boolean> {
-    const [url, art] = await uploadMadeCard(card);
-    if (!url) return false;
-    // Loaded before the swap, so the copies don't go blank while the new image downloads.
-    await preloadImage(url);
-    const copies = replaceMadeCard(oldUrl, url, { design: card.design, art });
-    setNotice(copies > 1 ? `Card updated: all ${copies} copies.` : "Card updated.");
-    return true;
-  }
 
   /**
    * Puts cards from the card maker on the board: at once as placeholders (only you see them), in rows
@@ -1878,13 +1843,13 @@ export function Canvas({ board }: { board: BoardInfo }) {
           const preview = URL.createObjectURL(drawn);
           setPendingCards((list) => list.map((p) => (p.key === pending.key ? { ...p, blob: drawn, preview } : p)));
         }
-        const [url, art] = await uploadMadeCard({ ...pending.card, blob });
+        const url = await uploadMadeCard(blob, pending.card.name);
         if (!url) {
           failed.set(pending.key, "Couldn't upload this card");
           continue;
         }
         await preloadImage(url);
-        done.push([pending, url, { design: pending.card.design, art }]);
+        done.push([pending, url, { design: pending.card.design }]);
       }
     }
     await Promise.all(Array.from({ length: Math.min(MADE_CARD_UPLOADS, cards.length) }, finishNext));
@@ -2830,13 +2795,16 @@ export function Canvas({ board }: { board: BoardInfo }) {
       { label: "Flip", icon: "flip", title: "Flip (F)", onClick: () => flipLayers(selection) },
       { label: "Rotate", icon: "rotate", title: "Turn 90° right (double-click a card)", onClick: () => rotateCards(selection) },
     );
-    if (selectedMadeUrl && !selectionLocked) {
-      const url = selectedMadeUrl;
+    if (selectedMadeUrls) {
+      const urls = selectedMadeUrls.split("\n");
       contextActions.push({
-        label: "Edit card",
-        icon: "create_card",
-        title: "Change this card in the card maker. Every copy of it on the board changes too.",
-        onClick: () => openCardEditor(url),
+        label: "Copy card JSON",
+        icon: "copy",
+        title:
+          urls.length === 1
+            ? "Copy this card's details (without its picture), to paste into Create a card as a new card"
+            : `Copy these ${urls.length} cards' details (without pictures), to paste into Create a card as new cards`,
+        onClick: () => copySelectedCardsJson(urls),
       });
     }
   }
@@ -3235,18 +3203,8 @@ export function Canvas({ board }: { board: BoardInfo }) {
         />
       )}
 
-      {(cardMakerOpen || editCard) && !notes && (
-        <CardMakerDialog
-          key={editCard?.url ?? "new"}
-          boardId={board.id}
-          editing={editCard ?? undefined}
-          onClose={() => {
-            setCardMakerOpen(false);
-            setEditCard(null);
-          }}
-          onCreate={addMadeCards}
-          onSaveEdit={saveEditedCard}
-        />
+      {cardMakerOpen && !notes && (
+        <CardMakerDialog boardId={board.id} onClose={() => setCardMakerOpen(false)} onCreate={addMadeCards} />
       )}
 
       {cutTargetId && (

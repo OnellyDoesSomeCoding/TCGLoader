@@ -25,7 +25,7 @@ declare global {
       packs?: LiveMap<string, LiveList<PackCard>>;
       // The board's style for made cards (Cards → Create a card). Missing means the MeekTCG preset.
       cardKit?: CardKit;
-      // How each card from the card maker was made, keyed by its image URL, so it can be edited later.
+      // How each card from the card maker was made, keyed by its image URL, so it can be copied as JSON.
       // Every copy of a card shares its URL. Made when the first card is.
       madeCards?: LiveMap<string, MadeCardRecord>;
     };

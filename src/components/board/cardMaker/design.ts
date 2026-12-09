@@ -471,10 +471,10 @@ export function frameColors(design: Pick<CardDesign, "elements" | "custom">, kit
 }
 
 /**
- * How a card from the card maker was made, kept in the board's storage so it can be edited later.
- * `art`: the uploaded picture's URL, or null if the card had none (or its picture couldn't be uploaded).
+ * How a card from the card maker was made, kept in the board's storage so its details can be copied
+ * as JSON. Cards made while editing was possible also carry `art`, their uploaded picture; it's unused.
  */
-export type MadeCardRecord = { design: CardDesign; art: string | null };
+export type MadeCardRecord = { design: CardDesign; art?: string | null };
 
 /** A file name for the card's image. */
 export function fileNameFor(name: string) {

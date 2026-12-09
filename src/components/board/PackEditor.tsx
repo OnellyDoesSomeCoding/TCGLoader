@@ -4,6 +4,7 @@ import type { LiveObject } from "@liveblocks/client";
 import { useMutation, useStorage } from "@liveblocks/react/suspense";
 import { useEffect, useRef, useState } from "react";
 import { CardImage } from "./CardArt";
+import { CopyCardJsonButton } from "./cardMaker/copyJson";
 import { FINISH_NAMES } from "./cards";
 import { Icon } from "./Icon";
 import { PackImage } from "./PackArt";
@@ -299,15 +300,19 @@ export function PackEditor({
                   {formatChance(total > 0 ? card.weight / total : 0)}
                   {card.weight > 0 && <span className="text-xs font-normal text-zinc-400"> per pick</span>}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => removeCard(i)}
-                  aria-label={`Remove card ${i + 1} from the pack`}
-                  title="Remove from the pack"
-                  className="grid size-8 place-items-center rounded-md text-zinc-500 hover:bg-zinc-100 hover:text-red-600"
-                >
-                  <Icon name="trash" className="size-[18px]" />
-                </button>
+                {/* Stacked, so the row is no wider than with the remove button alone. */}
+                <div className="flex flex-col">
+                  <CopyCardJsonButton url={card.url} compact />
+                  <button
+                    type="button"
+                    onClick={() => removeCard(i)}
+                    aria-label={`Remove card ${i + 1} from the pack`}
+                    title="Remove from the pack"
+                    className="grid size-8 place-items-center rounded-md text-zinc-500 hover:bg-zinc-100 hover:text-red-600"
+                  >
+                    <Icon name="trash" className="size-[18px]" />
+                  </button>
+                </div>
               </li>
             ))}
           </ul>

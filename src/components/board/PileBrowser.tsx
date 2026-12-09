@@ -3,6 +3,7 @@
 import { useSelf, useStorage } from "@liveblocks/react/suspense";
 import { useEffect, useRef, useState } from "react";
 import { CardImage } from "./CardArt";
+import { CopyCardJsonButton } from "./cardMaker/copyJson";
 import { Icon } from "./Icon";
 import type { Card } from "./types";
 
@@ -187,7 +188,7 @@ export function PileBrowser({
                         : `${current} card${current === 1 ? "" : "s"} above it`}
                   </p>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap justify-center gap-2 sm:justify-start">
                   <button
                     type="button"
                     onClick={() => onTake(index, "hand")}
@@ -202,6 +203,7 @@ export function PileBrowser({
                   >
                     To board
                   </button>
+                  <CopyCardJsonButton key={index} url={card.url} />
                 </div>
                 <p className="text-xs text-zinc-400">
                   <span className="pointer-coarse:hidden">← → or swipe the card to move through the pile</span>
