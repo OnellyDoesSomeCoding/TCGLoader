@@ -87,7 +87,7 @@ import { PileBrowser } from "./PileBrowser";
 import { MAX_PDF_BYTES, MAX_PDF_PAGES, PDF_TYPE, isPdf, renderPdfPages } from "./pdf";
 import { MAX_IMAGE_BYTES, imageSize, uploadImageFile } from "./upload";
 import { ShareDialog, type BoardInfo } from "./ShareDialog";
-import { StyleBar, Toolbar, type ContextAction, type StyleControls } from "./Toolbar";
+import { MORE_MENU, StyleBar, Toolbar, type ContextAction, type StyleControls } from "./Toolbar";
 import {
   COARSE_QUERY,
   COMPACT_QUERY,
@@ -2699,26 +2699,35 @@ export function Canvas({ board }: { board: BoardInfo }) {
   if (onePile) {
     contextActions.push(
       { label: "Draw", icon: "draw", title: "Draw the top card into your hand", onClick: () => draw(onePile, 1) },
-      { label: "Draw…", icon: "draw", title: "Draw several cards into your hand", onClick: () => drawSeveral(onePile) },
+      { label: "Shuffle", icon: "shuffle", onClick: () => shufflePile(onePile) },
+      { label: "Look through", icon: "eye", onClick: () => setBrowsePile({ id: onePile, insert: false }) },
+      { label: "Draw several…", icon: "draw", menu: "Pile", title: "Draw several cards into your hand", onClick: () => drawSeveral(onePile) },
       {
         label: "Take top",
         icon: "take",
+        menu: "Pile",
         title: "Put the top card on the board (or drag it off the pile)",
         onClick: () => {
           if (!takeTopToBoard(onePile, null, false)) setNotice("That pile is empty.");
         },
       },
-      { label: "Shuffle", icon: "shuffle", onClick: () => shufflePile(onePile) },
       {
         label: "Insert…",
         icon: "to_hand",
+        menu: "Pile",
         title: "Put a card from your hand into the pile at any position: top, bottom, random or a number of cards down",
         onClick: () => setBrowsePile({ id: onePile, insert: true }),
       },
-      { label: "Clear", icon: "trash", title: "Remove every card from the pile (Undo brings them back)", onClick: () => confirmClearPile(onePile) },
-      { label: "Flip", icon: "flip", title: "Flip the pile (F)", onClick: () => flipLayers([onePile]) },
-      { label: "Look through", icon: "eye", onClick: () => setBrowsePile({ id: onePile, insert: false }) },
-      { label: "Rename", icon: "rename", onClick: () => renameLayer(onePile) },
+      { label: "Flip", icon: "flip", menu: "Pile", shortcut: "F", title: "Flip the pile", onClick: () => flipLayers([onePile]) },
+      { label: "Rename", icon: "rename", menu: "Pile", onClick: () => renameLayer(onePile) },
+      {
+        label: "Clear",
+        icon: "trash",
+        menu: "Pile",
+        danger: true,
+        title: "Remove every card from the pile (Undo brings them back)",
+        onClick: () => confirmClearPile(onePile),
+      },
     );
   }
   const oneCounter = selection.length === 1 && selectedTypes[0] === "counter" ? selection[0] : null;
@@ -2783,23 +2792,24 @@ export function Canvas({ board }: { board: BoardInfo }) {
     const packId = selection[0];
     contextActions.push(
       { label: "Edit", icon: "sliders", title: "Name, cover, cards per pack and each card's chance", onClick: () => setEditPackId(packId) },
-      { label: "Make copies…", icon: "duplicate", title: "Print more of this pack, with the same cards", onClick: () => makePackCopies(packId) },
+      { label: "Make copies…", icon: "duplicate", menu: MORE_MENU, title: "Print more of this pack, with the same cards", onClick: () => makePackCopies(packId) },
     );
   }
   if (selectedTypes.includes("image") && notes) {
     contextActions.push({ label: "Rotate", icon: "rotate", title: "Turn 90° right (or double-click it)", onClick: () => rotateCards(selection) });
   } else if (selectedTypes.includes("image")) {
     contextActions.push(
-      { label: "Add to hand", icon: "to_hand", onClick: () => moveSelectionTo({ kind: "hand" }) },
-      { label: "Make pile", icon: "pile", onClick: makePile },
       { label: "Flip", icon: "flip", title: "Flip (F)", onClick: () => flipLayers(selection) },
-      { label: "Rotate", icon: "rotate", title: "Turn 90° right (double-click a card)", onClick: () => rotateCards(selection) },
+      { label: "Add to hand", icon: "to_hand", onClick: () => moveSelectionTo({ kind: "hand" }) },
+      { label: "Rotate", icon: "rotate", menu: "Card", title: "Turn 90° right (or double-click a card)", onClick: () => rotateCards(selection) },
+      { label: "Make pile", icon: "pile", menu: "Card", onClick: makePile },
     );
     if (selectedMadeUrls) {
       const urls = selectedMadeUrls.split("\n");
       contextActions.push({
         label: "Copy card JSON",
         icon: "copy",
+        menu: "Card",
         title:
           urls.length === 1
             ? "Copy this card's details (without its picture), to paste into Create a card as a new card"
@@ -2820,6 +2830,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
     contextActions.push({
       label: "Save to backpack",
       icon: "backpack",
+      menu: MORE_MENU,
       title: "Save a copy to your backpack, to bring to any board (or drag it onto the open backpack)",
       onClick: () => saveSelectionToBackpack(true),
     });
@@ -2828,7 +2839,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
     contextActions.push({ label: "Edit text", icon: "text", title: "Edit the text (Enter, or double-click it)", onClick: () => editText(selection[0]) });
   }
   if (selection.length === 1 && selectedTypes[0] === "image" && !notes) {
-    contextActions.push({ label: "Cut into cards", icon: "scissors", onClick: () => setCutTargetId(selection[0]) });
+    contextActions.push({ label: "Cut into cards", icon: "scissors", menu: "Card", onClick: () => setCutTargetId(selection[0]) });
   }
 
   let cursor = "default";

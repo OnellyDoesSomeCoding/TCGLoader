@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { PieceKind } from "./GamePieces";
 import { Icon, type IconName } from "./Icon";
 import type { Style, Tool } from "./types";
@@ -332,7 +333,23 @@ export const MAX_FONT_SIZE = 400;
 // The sizes the − and + buttons step through. Any whole size in between can be typed.
 const FONT_STEPS = [8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 96, 112, 128, 160, 200, 256, 320, 400];
 
-export type ContextAction = { label: string; icon: IconName; onClick: () => void; title?: string };
+/**
+ * A button in the selection bar. `menu`: the name of the dropdown it's bundled into (MORE_MENU is the
+ * ⋯ menu); without one it's shown on the bar. `shortcut` is shown beside it in a menu.
+ */
+export type ContextAction = {
+  label: string;
+  icon: IconName;
+  onClick: () => void;
+  title?: string;
+  menu?: string;
+  shortcut?: string;
+  danger?: boolean;
+};
+
+export const MORE_MENU = "More";
+// How many unbundled actions a phone's selection bar shows.
+const NARROW_SHOWN = 2;
 
 /** What the style bar should offer, based on the selection or the active tool. */
 export type StyleControls = { color: boolean; fill: boolean; strokeWidth: boolean; fontSize: boolean };
@@ -389,17 +406,45 @@ export function StyleBar({
   const hasStyle = controls.color || controls.fill || controls.strokeWidth || controls.fontSize;
   if (!hasStyle && !selectionActions) return null;
 
+  // Actions shown on the bar, the named dropdowns (in the order they first come up), and the ⋯ menu,
+  // which also holds the actions every selection has, besides Duplicate and Delete.
+  const unbundled = contextActions.filter((a) => !a.menu);
+  // A phone's bar keeps the first few; the rest go to the top of the first menu.
+  const shown = narrow ? unbundled.slice(0, NARROW_SHOWN) : unbundled;
+  const overflow = unbundled.slice(shown.length);
+  const menus: [string, ContextAction[]][] = [];
+  for (const a of contextActions) {
+    if (!a.menu || a.menu === MORE_MENU) continue;
+    const menu = menus.find(([name]) => name === a.menu);
+    if (menu) menu[1].push(a);
+    else menus.push([a.menu, [a]]);
+  }
+  const more: ContextAction[] = contextActions.filter((a) => a.menu === MORE_MENU);
+  if (menus.length > 0) menus[0][1].unshift(...overflow);
+  else more.unshift(...overflow);
+  if (selectionActions) {
+    if (selectionActions.onGroup) more.push({ label: "Group", icon: "group", shortcut: "Ctrl+G", onClick: selectionActions.onGroup });
+    if (selectionActions.onUngroup) {
+      more.push({ label: "Ungroup", icon: "ungroup", shortcut: "Ctrl+Shift+G", onClick: selectionActions.onUngroup });
+    }
+    more.push(
+      { label: "Lock", icon: "lock", title: "Keep it from being moved, changed or deleted", onClick: selectionActions.onLock },
+      { label: "Bring to front", icon: "front", onClick: selectionActions.onBringToFront },
+      { label: "Send to back", icon: "back", onClick: selectionActions.onSendToBack },
+    );
+  }
+
   return (
     <div
-      className={`absolute flex items-center gap-3 overflow-x-auto overscroll-x-contain rounded-xl border border-zinc-200 bg-white px-3 py-1.5 shadow-md touch-pan-x ${position}`}
+      className={`absolute flex items-center overflow-x-auto overscroll-x-contain rounded-xl border border-zinc-200 bg-white py-1.5 shadow-md touch-pan-x ${narrow ? "gap-2 px-2" : "gap-3 px-3"} ${position}`}
     >
       {controls.color && (
-        <Swatches label="Color" values={COLORS} value={style.color} onPick={(color) => onChange({ color })} />
+        <ColorDot compact={narrow} label="Color" values={COLORS} value={style.color} onPick={(color) => onChange({ color })} />
       )}
       {controls.fill && (
         <>
           <Divider />
-          <Swatches label="Fill" values={FILLS} value={style.fill} onPick={(fill) => onChange({ fill })} />
+          <ColorDot compact={narrow} label="Fill" values={FILLS} value={style.fill} onPick={(fill) => onChange({ fill })} />
         </>
       )}
       {controls.strokeWidth && (
@@ -447,28 +492,40 @@ export function StyleBar({
                 <div className="mx-1 h-6 w-px shrink-0 bg-zinc-200" />
               </>
             )}
-            {contextActions.map((a) => (
-              <button
-                key={a.label}
-                type="button"
-                title={a.title ?? a.label}
-                onClick={a.onClick}
-                className="flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-brand hover:bg-brand/10"
-              >
-                <Icon name={a.icon} className="size-4" />
-                {a.label}
-              </button>
+            {shown.map((a) => (
+              <ActionButton key={a.label} action={a} narrow={narrow} />
             ))}
-            {contextActions.length > 0 && <div className="mx-1 h-6 w-px shrink-0 bg-zinc-200" />}
-            {selectionActions.onGroup && (
-              <SmallButton icon="group" label="Group (Ctrl+G)" onClick={selectionActions.onGroup} />
+            {menus.map(([name, items]) =>
+              items.length === 1 ? (
+                <ActionButton key={name} action={items[0]} narrow={narrow} />
+              ) : (
+                <BarPopover
+                  key={name}
+                  label={`${name} actions`}
+                  role="menu"
+                  buttonClass={(open) =>
+                    `flex h-8 shrink-0 items-center gap-1 rounded-md pr-1 text-sm font-medium text-brand ${narrow ? "pl-1.5" : "pl-2"} ${open ? "bg-brand/10" : "hover:bg-brand/10"}`
+                  }
+                  button={
+                    <>
+                      {name}
+                      <Icon name="chevron_down" className="size-4" />
+                    </>
+                  }
+                >
+                  <ActionMenu items={items} />
+                </BarPopover>
+              ),
             )}
-            {selectionActions.onUngroup && (
-              <SmallButton icon="ungroup" label="Ungroup (Ctrl+Shift+G)" onClick={selectionActions.onUngroup} />
-            )}
-            <SmallButton icon="lock" label="Lock: keep it from being moved, changed or deleted" onClick={selectionActions.onLock} />
-            <SmallButton icon="front" label="Bring to front" onClick={selectionActions.onBringToFront} />
-            <SmallButton icon="back" label="Send to back" onClick={selectionActions.onSendToBack} />
+            {(shown.length > 0 || menus.length > 0) && <div className={`h-6 w-px shrink-0 bg-zinc-200 ${narrow ? "mx-0.5" : "mx-1"}`} />}
+            <BarPopover
+              label="More actions"
+              role="menu"
+              buttonClass={(open) => `grid size-8 place-items-center rounded-md text-zinc-700 ${open ? "bg-zinc-200" : "hover:bg-zinc-100"}`}
+              button={<Icon name="more" className="size-[18px]" />}
+            >
+              <ActionMenu items={more} />
+            </BarPopover>
             <SmallButton icon="duplicate" label="Duplicate (Ctrl+D)" onClick={selectionActions.onDuplicate} />
             <SmallButton icon="trash" label="Delete (Del)" onClick={selectionActions.onDelete} danger />
           </div>
@@ -574,41 +631,222 @@ function SmallButton({
       title={label}
       aria-label={label}
       onClick={onClick}
-      className={`grid size-8 place-items-center rounded-md text-zinc-700 hover:bg-zinc-100 ${danger ? "hover:text-red-600" : ""}`}
+      className={`grid size-8 shrink-0 place-items-center rounded-md text-zinc-700 hover:bg-zinc-100 ${danger ? "hover:text-red-600" : ""}`}
     >
       <Icon name={icon} className="size-[18px]" />
     </button>
   );
 }
 
-function Swatches({
+/** A context action as a labeled button on the bar. */
+function ActionButton({ action: a, narrow }: { action: ContextAction; narrow?: boolean }) {
+  return (
+    <button
+      type="button"
+      title={a.title ?? a.label}
+      onClick={a.onClick}
+      className={`flex h-8 shrink-0 items-center gap-1.5 rounded-md text-sm font-medium text-brand hover:bg-brand/10 ${narrow ? "px-1.5" : "px-2"}`}
+    >
+      <Icon name={a.icon} className="size-4" />
+      {a.label}
+    </button>
+  );
+}
+
+/** The items of a dropdown from the selection bar. Picking one closes the dropdown. */
+function ActionMenu({ items }: { items: ContextAction[] }) {
+  return items.map((a, i) => (
+    <button
+      key={a.label}
+      type="button"
+      role="menuitem"
+      data-item
+      data-autofocus={i === 0 || undefined}
+      title={a.title}
+      onClick={a.onClick}
+      className={`flex h-9 shrink-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-sm outline-none hover:bg-zinc-100 focus-visible:bg-zinc-100 pointer-coarse:h-11 ${
+        a.danger ? "text-red-600" : "text-zinc-700"
+      }`}
+    >
+      <Icon name={a.icon} className="size-[18px] shrink-0" />
+      <span className="min-w-0 flex-1 truncate">{a.label}</span>
+      {a.shortcut && <span className="shrink-0 text-xs text-zinc-400">{a.shortcut}</span>}
+    </button>
+  ));
+}
+
+/**
+ * A button on the selection bar that opens a panel under it. The panel goes on the page itself,
+ * since the bar scrolls sideways and would cut it off. It closes on a pick (a click on one of its
+ * `data-item` elements, which the arrow keys move between), a click elsewhere, Escape, or a scroll.
+ */
+function BarPopover({
+  label,
+  role,
+  button,
+  buttonClass,
+  panelClass = "flex w-56 flex-col gap-0.5",
+  children,
+}: {
+  label: string;
+  role: "menu" | "dialog";
+  button: ReactNode;
+  buttonClass: (open: boolean) => string;
+  panelClass?: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  // Places the panel under its button, inside the window, before it's painted, and focuses its
+  // first item (shown only when using the keyboard).
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    const anchor = buttonRef.current?.getBoundingClientRect();
+    if (!open || !panel || !anchor) return;
+    const { width, height } = panel.getBoundingClientRect();
+    let top = anchor.bottom + 8;
+    if (top + height > window.innerHeight - MENU_GAP) top = Math.max(MENU_GAP, anchor.top - height - 8);
+    panel.style.left = `${Math.max(MENU_GAP, Math.min(anchor.left, window.innerWidth - width - MENU_GAP))}px`;
+    panel.style.top = `${top}px`;
+    panel.querySelector<HTMLElement>("[data-autofocus]")?.focus({ preventScroll: true });
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(e: PointerEvent) {
+      const target = e.target as Node;
+      if (!buttonRef.current?.contains(target) && !panelRef.current?.contains(target)) setOpen(false);
+    }
+    function onMove(e: Event) {
+      if (!panelRef.current?.contains(e.target as Node)) setOpen(false);
+    }
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("resize", onMove);
+    window.addEventListener("scroll", onMove, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("resize", onMove);
+      window.removeEventListener("scroll", onMove, true);
+    };
+  }, [open]);
+
+  /** Closes after a pick. Focus goes back to the button, so the keyboard picks up where it was. */
+  function close() {
+    if (panelRef.current?.contains(document.activeElement)) buttonRef.current?.focus({ preventScroll: true });
+    setOpen(false);
+  }
+
+  function onKeyDown(e: ReactKeyboardEvent) {
+    // Keeps the board's shortcuts (Space, arrows, F, Delete…) from acting while in the panel.
+    e.stopPropagation();
+    if (e.key === "Escape") {
+      setOpen(false);
+      buttonRef.current?.focus();
+      return;
+    }
+    const items = [...(panelRef.current?.querySelectorAll<HTMLElement>("[data-item]") ?? [])];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+    let next = -1;
+    if (step) next = at < 0 ? 0 : (at + step + items.length) % items.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = items.length - 1;
+    if (next < 0 || !items[next]) return;
+    e.preventDefault();
+    items[next].focus();
+  }
+
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        title={label}
+        aria-label={label}
+        aria-haspopup={role}
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className={`shrink-0 ${buttonClass(open)}`}
+      >
+        {button}
+      </button>
+      {open &&
+        createPortal(
+          <div
+            ref={panelRef}
+            role={role}
+            aria-label={label}
+            onKeyDown={onKeyDown}
+            onClick={(e) => {
+              if ((e.target as HTMLElement).closest("[data-item]")) close();
+            }}
+            className={`fixed left-0 top-0 z-40 max-w-[calc(100vw-1.5rem)] rounded-xl border border-zinc-200 bg-white p-1 shadow-md ${panelClass}`}
+          >
+            {children}
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
+
+/** How a swatch looks: its color, or a red slash for no fill. */
+function swatchStyle(c: string) {
+  return c === "transparent"
+    ? { className: "border-zinc-300 bg-[linear-gradient(135deg,transparent_45%,#e03131_45%,#e03131_55%,transparent_55%)]" }
+    : { className: "border-black/10", style: { background: c } };
+}
+
+/** A dot showing the current color, which opens the palette. `compact`: just the dot, for phones. */
+function ColorDot({
+  compact,
   label,
   values,
   value,
   onPick,
 }: {
+  compact?: boolean;
   label: string;
   values: string[];
   value: string;
   onPick: (v: string) => void;
 }) {
+  const current = swatchStyle(value);
   return (
-    <div className="flex shrink-0 items-center gap-1" role="group" aria-label={label}>
-      <span className="mr-1 text-xs font-medium text-zinc-500">{label}</span>
-      {values.map((c) => (
-        <button
-          key={c}
-          type="button"
-          title={c === "transparent" ? "No fill" : c}
-          onClick={() => onPick(c)}
-          className={`size-6 shrink-0 rounded-full border pointer-coarse:size-7 ${value === c ? "ring-2 ring-brand ring-offset-1" : ""} ${
-            c === "transparent"
-              ? "border-zinc-300 bg-[linear-gradient(135deg,transparent_45%,#e03131_45%,#e03131_55%,transparent_55%)]"
-              : "border-black/10"
-          }`}
-          style={c === "transparent" ? undefined : { background: c }}
-        />
-      ))}
-    </div>
+    <BarPopover
+      label={label}
+      role="dialog"
+      panelClass="grid grid-cols-5 gap-1.5 p-2"
+      buttonClass={(open) => `flex h-8 items-center gap-1.5 rounded-md px-1.5 ${open ? "bg-zinc-200" : "hover:bg-zinc-100"}`}
+      button={
+        <>
+          {!compact && <span className="text-xs font-medium text-zinc-500">{label}</span>}
+          <span className={`size-6 rounded-full border pointer-coarse:size-7 ${current.className}`} style={current.style} />
+          {!compact && <Icon name="chevron_down" className="size-3.5 text-zinc-500" />}
+        </>
+      }
+    >
+      {values.map((c) => {
+          const look = swatchStyle(c);
+          return (
+            <button
+              key={c}
+              type="button"
+              data-item
+              data-autofocus={c === value || undefined}
+              title={c === "transparent" ? "No fill" : c}
+              aria-label={c === "transparent" ? "No fill" : c}
+              aria-pressed={c === value}
+              onClick={() => onPick(c)}
+              className={`size-7 rounded-full border outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 focus-visible:ring-offset-1 pointer-coarse:size-9 ${
+                c === value ? "ring-2 ring-brand ring-offset-1" : ""
+              } ${look.className}`}
+              style={look.style}
+            />
+          );
+        })}
+    </BarPopover>
   );
 }

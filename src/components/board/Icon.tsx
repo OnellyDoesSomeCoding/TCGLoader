@@ -55,6 +55,7 @@ const PATHS = {
   close: "M6 6l12 12M18 6L6 18",
   copy: "M9 3h6v3H9zM9 4.5H6V21h12V4.5h-3M9 11h6M9 15h4",
   check: "M5 12.5l4.5 4.5L19 7",
+  chevron_down: "M7 10l5 5 5-5",
 } as const;
 
 export type IconName = keyof typeof PATHS;
