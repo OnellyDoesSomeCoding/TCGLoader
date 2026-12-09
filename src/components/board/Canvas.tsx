@@ -2036,21 +2036,8 @@ export function Canvas({ board }: { board: BoardInfo }) {
     };
   }
 
-  /** Drops what one finger was doing when a second one lands. Moves already made stay. */
-  /**
-   * Freezes (or restarts) the foil and holo shine on the board. It's frozen while something is dragged,
-   * so the browser only has to redraw what moves, not every shiny card, on each frame.
-   */
-  function pauseShine(paused: boolean) {
-    if (shinePaused.current === paused) return;
-    shinePaused.current = paused;
-    if (paused) svgRef.current?.pauseAnimations();
-    else svgRef.current?.unpauseAnimations();
-  }
-
   function cancelGesture() {
     clearTimeout(longPressTimer.current);
-    pauseShine(false);
     const g = gesture.current;
     gesture.current = { mode: "idle" };
     switch (g.mode) {
@@ -2232,7 +2219,6 @@ export function Canvas({ board }: { board: BoardInfo }) {
       }
       const faceDown = ev.shiftKey || playFaceDown;
       if (!dragging || faceDown !== shownFaceDown) setHandDrag({ index, card, faceDown });
-      if (!dragging) pauseShine(true);
       dragging = true;
       shownFaceDown = faceDown;
       handGhostAt.current = { x: ev.clientX, y: ev.clientY };
@@ -2252,7 +2238,6 @@ export function Canvas({ board }: { board: BoardInfo }) {
       window.removeEventListener("pointercancel", end);
       setHandDrag(null);
       setDropTarget(null);
-      pauseShine(false);
       // Released back over the hand (or cancelled): nothing happens.
       if (!dragging || ev.type === "pointercancel" || isOverHand(ev.clientX, ev.clientY)) return;
       if (drop?.kind === "backpack") saveToBackpack(dataFromCard(card), false);
@@ -2345,7 +2330,6 @@ export function Canvas({ board }: { board: BoardInfo }) {
       }
       case "translating":
         if (g.locked) break;
-        pauseShine(true);
         translateSelection(p.x - g.last.x, p.y - g.last.y);
         g.last = p;
         if (g.backpack || g.drops.cards || g.drops.piles) {
@@ -2437,7 +2421,6 @@ export function Canvas({ board }: { board: BoardInfo }) {
       return;
     }
     gesture.current = { mode: "idle" };
-    pauseShine(false);
     // A cancelled touch (the browser took it over) isn't a tap.
     const lifted = e.type === "pointerup";
 
