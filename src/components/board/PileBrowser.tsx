@@ -1,8 +1,9 @@
 "use client";
 
-import { useStorage } from "@liveblocks/react/suspense";
+import { useSelf, useStorage } from "@liveblocks/react/suspense";
 import { useEffect, useRef, useState } from "react";
 import { CardImage } from "./CardArt";
+import { CopyCardJsonButton } from "./cardMaker/copyJson";
 import { Icon } from "./Icon";
 import type { Card } from "./types";
 
@@ -12,21 +13,40 @@ const PREVIEW_HEIGHT = 380;
 const PREVIEW_MAX_WIDTH = 480;
 // Swiping the preview at least this far moves to the next or previous card.
 const SWIPE_DISTANCE = 40;
+const HAND_THUMB_HEIGHT = 80;
+
+// Where a card from your hand goes into the pile.
+type Where = "top" | "bottom" | "random" | "at";
+const WHERE_OPTIONS: { id: Where; name: string }[] = [
+  { id: "top", name: "Top" },
+  { id: "at", name: "Position…" },
+  { id: "bottom", name: "Bottom" },
+  { id: "random", name: "Random" },
+];
 
 function previewSize(card: Card, maxHeight: number) {
   const scale = Math.min(maxHeight / card.height, PREVIEW_MAX_WIDTH / card.width);
   return { width: Math.round(card.width * scale), height: Math.round(card.height * scale) };
 }
 
-/** Shows every card in a pile, top first, so you can take any of them. Only you see this. */
+/**
+ * Shows every card in a pile, top first, so you can take any of them, or put a card from your hand
+ * in at any position. Only you see this.
+ */
 export function PileBrowser({
   pileId,
+  startWithInsert = false,
   onClose,
   onTake,
+  onInsert,
 }: {
   pileId: string;
+  // Opened to insert a card: starts scrolled to that part.
+  startWithInsert?: boolean;
   onClose: () => void;
   onTake: (index: number, to: "hand" | "board") => void;
+  // Moves your hand's card `handIndex` into the pile, `position` cards from the top (null = random).
+  onInsert: (handIndex: number, position: number | null) => void;
 }) {
   const pile = useStorage((root) => {
     const l = root.layers[pileId];
@@ -38,6 +58,17 @@ export function PileBrowser({
   const [previewHeight] = useState(() => Math.min(PREVIEW_HEIGHT, Math.round(window.innerHeight * 0.45)));
   const thumbRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const swipeStartX = useRef<number | null>(null);
+  const myId = useSelf((me) => me.id);
+  const hand = useStorage((root) => root.hands?.[myId]) ?? [];
+  const [where, setWhere] = useState<Where>(startWithInsert ? "at" : "top");
+  // "Position…": the inserted card becomes this many cards from the top, counting from 1.
+  const [at, setAt] = useState(1);
+  const [inserted, setInserted] = useState<string | null>(null);
+  const insertRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (startWithInsert) insertRef.current?.scrollIntoView({ block: "nearest" });
+  }, [startWithInsert]);
 
   // Someone else deleted the pile while it was open.
   useEffect(() => {
@@ -57,6 +88,21 @@ export function PileBrowser({
   const index = count - 1 - current;
   const card = count > 0 ? cards[index] : null;
   const size = card ? previewSize(card, previewHeight) : null;
+
+  // The position the inserted card will take, counted from the top starting at 0; null for random.
+  const atPosition = Math.max(0, Math.min(at - 1, count));
+  const insertAt = where === "top" ? 0 : where === "bottom" ? count : where === "at" ? atPosition : null;
+
+  function insert(handIndex: number) {
+    onInsert(handIndex, insertAt);
+    if (insertAt === null) {
+      setInserted("Put in at a random spot.");
+      return;
+    }
+    // Shows the card where it went.
+    setPosition(insertAt);
+    setInserted(insertAt === 0 ? "Put on top." : insertAt === count ? "Put at the bottom." : `Put in as card ${insertAt + 1} from the top.`);
+  }
 
   /** Moves `step` cards down the pile (up when negative), stopping at either end. */
   function moveBy(step: number) {
@@ -142,7 +188,7 @@ export function PileBrowser({
                         : `${current} card${current === 1 ? "" : "s"} above it`}
                   </p>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap justify-center gap-2 sm:justify-start">
                   <button
                     type="button"
                     onClick={() => onTake(index, "hand")}
@@ -157,6 +203,7 @@ export function PileBrowser({
                   >
                     To board
                   </button>
+                  <CopyCardJsonButton key={index} url={card.url} />
                 </div>
                 <p className="text-xs text-zinc-400">
                   <span className="pointer-coarse:hidden">← → or swipe the card to move through the pile</span>
@@ -182,7 +229,7 @@ export function PileBrowser({
               </label>
             )}
 
-            <ul className="mt-4 flex gap-2 overflow-x-auto px-1 pb-2 pt-1">
+            <ul className="mt-4 flex shrink-0 gap-2 overflow-x-auto px-1 pb-2 pt-1">
               {cards
                 .map((c, i) => ({ card: c, index: i }))
                 .reverse()
@@ -209,6 +256,89 @@ export function PileBrowser({
             </ul>
           </>
         )}
+
+        <section ref={insertRef} aria-labelledby="insert-title" className="mt-5 rounded-xl border border-zinc-200 p-3 sm:p-4">
+          <h3 id="insert-title" className="text-sm font-semibold">
+            Insert a card from your hand
+          </h3>
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <div role="radiogroup" aria-label="Where the card goes" className="flex flex-wrap gap-1 rounded-lg bg-zinc-100 p-0.5">
+              {WHERE_OPTIONS.map((o) => (
+                <button
+                  key={o.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={where === o.id}
+                  onClick={() => setWhere(o.id)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium ${where === o.id ? "bg-white text-brand shadow-sm ring-1 ring-black/5" : "text-zinc-600 hover:text-zinc-900"}`}
+                >
+                  {o.name}
+                </button>
+              ))}
+            </div>
+            {where === "at" && (
+              <label className="flex items-center gap-1.5 text-xs text-zinc-600">
+                Card
+                <input
+                  type="number"
+                  min={1}
+                  max={count + 1}
+                  value={at}
+                  onChange={(e) => setAt(Math.max(1, Math.round(Number(e.target.value) || 1)))}
+                  className="w-16 rounded-md border border-zinc-300 px-2 py-1 text-sm tabular-nums outline-none focus:border-brand focus:ring-2 focus:ring-brand/20"
+                />
+                from the top
+                {count > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setAt(current + 1)}
+                    title="Put it where the card shown above is, just above it"
+                    className="ml-1 rounded-md px-1.5 py-1 font-medium text-brand hover:bg-brand/10"
+                  >
+                    Card shown ({current + 1})
+                  </button>
+                )}
+              </label>
+            )}
+          </div>
+          <p className="mt-2 text-xs text-zinc-500">
+            {where === "top"
+              ? "The card goes on top of the pile."
+              : where === "bottom"
+                ? "The card goes at the bottom of the pile."
+                : where === "random"
+                  ? "The card goes in at a random spot."
+                  : atPosition === 0
+                    ? "The card goes on top of the pile."
+                    : atPosition >= count
+                      ? "The card goes at the bottom of the pile."
+                      : `The card goes in with ${atPosition} card${atPosition === 1 ? "" : "s"} above it.`}{" "}
+            Click a card in your hand to put it in.
+          </p>
+          {hand.length === 0 ? (
+            <p className="mt-3 rounded-lg border border-dashed border-zinc-300 px-4 py-5 text-center text-xs text-zinc-500">Your hand is empty.</p>
+          ) : (
+            <ul aria-label="Your hand" className="mt-3 flex gap-2 overflow-x-auto px-1 pb-2 pt-1">
+              {hand.map((c, i) => (
+                <li key={i} className="shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => insert(i)}
+                    aria-label={`Insert card ${i + 1} of your hand`}
+                    className="block overflow-hidden rounded-md shadow ring-1 ring-black/10 transition hover:-translate-y-0.5 hover:ring-2 hover:ring-brand"
+                  >
+                    <CardImage card={c} width={Math.round((HAND_THUMB_HEIGHT * c.width) / c.height)} height={HAND_THUMB_HEIGHT} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {inserted && (
+            <p role="status" className="mt-1 text-xs font-medium text-emerald-700">
+              {inserted}
+            </p>
+          )}
+        </section>
       </div>
     </div>
   );

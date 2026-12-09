@@ -1,8 +1,8 @@
 "use client";
 
 import { shallow, useOthersMapped, useStorage } from "@liveblocks/react/suspense";
-import { memo } from "react";
-import { frameBox, frameOf, isStroke, normalizeAngle, rotatePoint, smoothPath, type Frame } from "./geometry";
+import { memo, useCallback } from "react";
+import { frameBox, frameOf, isStroke, normalizeAngle, rotatePoint, selectionFrame, smoothPath, type Frame } from "./geometry";
 import { COARSE_QUERY, useMediaQuery } from "./touch";
 import type { Handle, XYWH } from "./types";
 
@@ -23,6 +23,45 @@ function handlePosition(b: XYWH, h: Handle) {
   const x = h.includes("w") ? b.x : h.includes("e") ? b.x + b.width : b.x + b.width / 2;
   const y = h.includes("n") ? b.y : h.includes("s") ? b.y + b.height : b.y + b.height / 2;
   return { x, y };
+}
+
+/**
+ * The SelectionBox around the layers in `selection`, following them in storage itself, so dragging
+ * them redraws only the box and the layers, not the whole board. `turningFrame`, while turning, is
+ * drawn instead (the box turns as one, even around several layers). The handlers get the frame
+ * pressed on.
+ */
+export function LiveSelectionBox({
+  selection,
+  turningFrame,
+  onHandlePointerDown,
+  onRotatePointerDown,
+  ...rest
+}: {
+  selection: readonly string[];
+  turningFrame: Frame | null;
+  zoom: number;
+  flipped: boolean;
+  showHandles: boolean;
+  locked: boolean;
+  onHandlePointerDown: (e: React.PointerEvent, handle: Handle, frame: Frame) => void;
+  onRotatePointerDown: (e: React.PointerEvent, frame: Frame) => void;
+}) {
+  const stored = useStorage(
+    useCallback((root) => selectionFrame(selection.map((id) => root.layers[id]).filter((l) => l !== undefined)), [selection]),
+    shallow,
+  );
+  const frame = turningFrame ?? stored;
+  if (!frame) return null;
+  return (
+    <SelectionBox
+      frame={frame}
+      angle={turningFrame?.rotation ?? null}
+      onHandlePointerDown={(e, handle) => onHandlePointerDown(e, handle, frame)}
+      onRotatePointerDown={(e) => onRotatePointerDown(e, frame)}
+      {...rest}
+    />
+  );
 }
 
 /**
@@ -257,5 +296,91 @@ export function Cursors({ zoom, flipped }: { zoom: number; flipped: boolean }) {
         );
       })}
     </>
+  );
+}
+
+/**
+ * A card from the card maker that isn't on the board yet, seen only by whoever made it: faded while
+ * it's drawn and uploaded, with what went wrong (and Retry and Remove) if that fails. The label is
+ * kept at screen size and upright, whatever the zoom and whichever way the board is turned.
+ */
+export function PendingCard({
+  box,
+  preview,
+  failed,
+  zoom,
+  flipped,
+  onRetry,
+  onRemove,
+}: {
+  box: XYWH;
+  preview: string | null;
+  failed: string | null;
+  zoom: number;
+  flipped: boolean;
+  onRetry?: () => void;
+  onRemove: () => void;
+}) {
+  const { x, y, width, height } = box;
+  const color = failed ? "#dc2626" : "#4f46e5";
+  return (
+    <g
+      data-pending-card={failed ? "failed" : "creating"}
+      transform={flipped ? `rotate(180 ${x + width / 2} ${y + height / 2})` : undefined}
+      pointerEvents={failed ? undefined : "none"}
+    >
+      <rect x={x} y={y} width={width} height={height} rx={6} fill="rgb(255 255 255 / 0.7)" />
+      {preview && (
+        <image
+          href={preview}
+          x={x}
+          y={y}
+          width={width}
+          height={height}
+          preserveAspectRatio="none"
+          opacity={failed ? 0.35 : 0.6}
+          className={failed ? undefined : "animate-pulse"}
+        />
+      )}
+      <rect
+        x={x}
+        y={y}
+        width={width}
+        height={height}
+        rx={6}
+        fill="none"
+        stroke={color}
+        strokeWidth={2 / zoom}
+        strokeDasharray={`${6 / zoom} ${4 / zoom}`}
+      />
+      <foreignObject x={0} y={0} width={width * zoom} height={height * zoom} transform={`translate(${x} ${y}) scale(${1 / zoom})`}>
+        <div
+          className="flex h-full w-full flex-col items-center justify-center gap-2 p-2 text-center"
+          // Buttons here aren't a press on the board.
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {failed ? (
+            <>
+              <span className="rounded-md bg-white/95 px-2 py-1 text-xs font-medium text-red-700 shadow">{failed}</span>
+              <span className="flex gap-1.5">
+                {onRetry && (
+                  <button type="button" onClick={onRetry} className="rounded-md bg-zinc-900 px-2.5 py-1 text-xs font-medium text-white shadow hover:bg-zinc-700">
+                    Retry
+                  </button>
+                )}
+                <button type="button" onClick={onRemove} className="rounded-md bg-white px-2.5 py-1 text-xs font-medium text-zinc-700 shadow hover:bg-zinc-100">
+                  Remove
+                </button>
+              </span>
+            </>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/95 px-2.5 py-1 text-xs font-medium text-zinc-700 shadow">
+              <span aria-hidden className="size-3 animate-spin rounded-full border-2 border-zinc-300" style={{ borderTopColor: color }} />
+              Creating…
+            </span>
+          )}
+        </div>
+      </foreignObject>
+    </g>
   );
 }

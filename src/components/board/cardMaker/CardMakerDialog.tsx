@@ -27,11 +27,15 @@ import {
 import { MAX_IMPORT_BYTES, cardsToJson, looseKey, parseCards } from "./cardJson";
 import { clearDraft, loadDraft, saveDraft, type DraftItem } from "./draft";
 import { NAME_FONTS, loadFonts } from "./fonts";
+import { KeywordPicker } from "./KeywordPicker";
 import { KitEditor } from "./KitEditor";
 import { artRect, drawCard, loadImage, loadedImage, renderCardBlob, type ArtImage } from "./render";
 
-/** A finished card image, ready to upload and place. */
-export type MadeCard = { blob: Blob; name: string };
+/**
+ * A card handed over to be put on the board, still being drawn: `blob` resolves once it is. `design`
+ * is kept with it on the board, so its details can be copied as JSON later.
+ */
+export type NewCard = { blob: Promise<Blob>; name: string; design: CardDesign };
 
 type Art = ArtImage & { blob: Blob; image: HTMLImageElement };
 
@@ -108,12 +112,6 @@ function downloadText(text: string, fileName: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function failureText(err: unknown) {
-  return err instanceof DOMException && err.name === "SecurityError"
-    ? "An icon from another website kept the card from being saved. Upload that icon again in Edit kit."
-    : `Couldn't make the card: ${(err as Error).message}`;
-}
-
 // A message over the form: what an import did, or why it didn't.
 type Report = { tone: "error" | "warning" | "info"; title: string; lines: string[] };
 
@@ -143,8 +141,8 @@ function allIconUrls(kit: CardKit) {
 type DialogProps = {
   boardId: string;
   onClose: () => void;
-  // Uploads and places the cards. Resolves which ones were placed (a failed upload says why).
-  onCreate: (cards: MadeCard[]) => Promise<boolean[]>;
+  // Puts the cards on the board: right away as placeholders, then for real once they're uploaded.
+  onCreate: (cards: NewCard[]) => void;
 };
 
 /** The card maker for a board: its kit lives in the board's storage, shared with everyone on it. */
@@ -390,15 +388,19 @@ export function CardMaker({
 
   // ---- Rules text -----------------------------------------------------------
 
-  function insertKeyword(word: string) {
+  /** Inserts `[Word]` where the cursor was, and the keyword's template after it if given. */
+  function insertKeyword(word: string, template = "") {
     const area = rulesRef.current;
-    const text = `[${word}] `;
+    const text = template ? `[${word}] ${template}` : `[${word}] `;
     const start = area?.selectionStart ?? design.rules.length;
     const end = area?.selectionEnd ?? design.rules.length;
     update({ rules: design.rules.slice(0, start) + text + design.rules.slice(end) });
+    // The template's first X is selected, ready to type the number over.
+    const x = template ? text.search(/\bX\b/) : -1;
     requestAnimationFrame(() => {
       area?.focus();
-      area?.setSelectionRange(start + text.length, start + text.length);
+      if (x >= 0) area?.setSelectionRange(start + x, start + x + 1);
+      else area?.setSelectionRange(start + text.length, start + text.length);
     });
   }
 
@@ -408,63 +410,47 @@ export function CardMaker({
     await Promise.all([loadFonts(fonts), ...allIconUrls(kit).map((url) => loadImage(url).catch(() => null))]);
   }
 
-  /** Creates the current card. A single card closes the dialog; in a batch, the next card comes up. */
-  async function create() {
+  /**
+   * Creates the current card. It's drawn and uploaded after the dialog lets go of it, with a placeholder
+   * on the board meanwhile. A single card closes the dialog; in a batch, the next card comes up.
+   */
+  function create() {
     setError(null);
     if (!art && !window.confirm("This card has no picture. Create it anyway?")) return;
-    setBusy(true);
-    try {
-      await prepare([v.nameFont]);
-      const blob = await renderCardBlob(design, kit, { art, icon: loadedImage });
-      const [placed] = await onCreate([{ blob, name: fileNameFor(design.name) }]);
-      if (!placed) return;
-      if (!batch) {
-        onClose();
-        return;
-      }
-      const at = index;
-      setItems((list) => list.map((it, i) => (i === at ? { ...it, created: true } : it)));
-      const next = items.findIndex((it, i) => i > at && !it.created);
-      if (next >= 0) setIndex(next);
-    } catch (err) {
-      setError(failureText(err));
-    } finally {
-      setBusy(false);
+    const blob = prepare([v.nameFont]).then(() => renderCardBlob(design, kit, { art, icon: loadedImage }));
+    onCreate([{ blob, name: fileNameFor(design.name), design }]);
+    if (!batch) {
+      onClose();
+      return;
     }
+    const at = index;
+    setItems((list) => list.map((it, i) => (i === at ? { ...it, created: true } : it)));
+    const next = items.findIndex((it, i) => i > at && !it.created);
+    if (next >= 0) setIndex(next);
   }
 
   /** Creates every card in the batch not yet on the board (or all of them again, if they all are). */
-  async function createAll() {
+  function createAll() {
     setError(null);
     const pending = items.flatMap((it, i) => (it.created ? [] : [i]));
     if (pending.length === 0 && !window.confirm(`All ${items.length} cards are already on the board. Create them all again?`)) return;
     const todo = pending.length ? pending : items.map((_, i) => i);
     const bare = todo.filter((i) => !items[i].art).length;
     if (bare && !window.confirm(`${bare === todo.length ? "None of these cards have" : `${bare} of these ${todo.length} cards have`} no picture. Create them anyway?`)) return;
-    setBusy(true);
-    try {
-      await prepare([...new Set(todo.map((i) => items[i].design.style.nameFont))]);
-      const cards: MadeCard[] = [];
-      for (const [n, i] of todo.entries()) {
-        setProgress(`Drawing card ${n + 1} of ${todo.length}…`);
-        const it = items[i];
-        const picture = it.art ? (it.art === art?.blob ? art : await decodeArt(it.art)) : null;
-        cards.push({ blob: await renderCardBlob(it.design, kit, { art: picture, icon: loadedImage }), name: fileNameFor(it.design.name) });
-      }
-      setProgress(`Uploading ${todo.length} cards…`);
-      const placed = await onCreate(cards);
-      setItems((list) => list.map((it, i) => (placed[todo.indexOf(i)] ? { ...it, created: true } : it)));
-      if (placed.every(Boolean)) onClose();
-      else {
-        const failed = placed.filter((p) => !p).length;
-        setError(`${failed === 1 ? "1 card" : `${failed} cards`} couldn't be uploaded. Create all again to retry ${failed === 1 ? "it" : "them"}.`);
-      }
-    } catch (err) {
-      setError(failureText(err));
-    } finally {
-      setBusy(false);
-      setProgress(null);
-    }
+    const current = art;
+    // Drawn one after another, so a big batch doesn't hold every picture in memory at once.
+    let previous: Promise<unknown> = prepare([...new Set(todo.map((i) => items[i].design.style.nameFont))]);
+    const cards = todo.map((i): NewCard => {
+      const it = items[i];
+      const blob = previous.then(async () => {
+        const picture = it.art ? (it.art === current?.blob ? current : await decodeArt(it.art)) : null;
+        return renderCardBlob(it.design, kit, { art: picture, icon: loadedImage });
+      });
+      previous = blob.catch(() => {});
+      return { blob, name: fileNameFor(it.design.name), design: it.design };
+    });
+    onCreate(cards);
+    onClose();
   }
 
   function startOver() {
@@ -1011,23 +997,7 @@ export function CardMaker({
 
                 <Section
                   title="Rules text"
-                  aside={
-                    <select
-                      value=""
-                      aria-label="Insert a keyword"
-                      onChange={(e) => e.target.value && insertKeyword(e.target.value)}
-                      className="h-7 max-w-44 rounded-md border border-zinc-300 bg-white px-1.5 text-xs text-zinc-700"
-                    >
-                      <option value="">Insert keyword…</option>
-                      {[...kit.keywords]
-                        .sort((a, b) => a.word.localeCompare(b.word))
-                        .map((k) => (
-                          <option key={k.word} value={k.word}>
-                            {k.word}
-                          </option>
-                        ))}
-                    </select>
-                  }
+                  aside={<KeywordPicker keywords={kit.keywords} onInsert={insertKeyword} />}
                 >
                   <textarea
                     ref={rulesRef}
@@ -1115,7 +1085,7 @@ export function CardMaker({
                       : "rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand-strong disabled:opacity-40"
                   }
                 >
-                  {busy && !batch ? "Creating…" : batch ? "Create this card" : "Create card"}
+                  {batch ? "Create this card" : "Create card"}
                 </button>
                 {batch && (
                   <button
@@ -1124,7 +1094,7 @@ export function CardMaker({
                     onClick={createAll}
                     className="rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand-strong disabled:opacity-40"
                   >
-                    {busy ? "Working…" : items.some((it) => !it.created) ? `Create all (${items.filter((it) => !it.created).length})` : "Create all again"}
+                    {items.some((it) => !it.created) ? `Create all (${items.filter((it) => !it.created).length})` : "Create all again"}
                   </button>
                 )}
               </div>

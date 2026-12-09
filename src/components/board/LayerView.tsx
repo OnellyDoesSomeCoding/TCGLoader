@@ -24,6 +24,8 @@ type LayerViewProps = {
   isEditing: boolean;
   isDropTarget: boolean;
   pop?: Pop;
+  // A foil or holo card just played from a hand: it lands with a bounce.
+  landing?: boolean;
   onLayerPointerDown: (e: React.PointerEvent, id: string) => void;
   onPileBodyPointerDown: (e: React.PointerEvent, id: string) => void;
   onPileRename: (id: string) => void;
@@ -40,7 +42,7 @@ type LayerViewProps = {
   onTextToggleTask: (id: string, offset: number) => void;
 };
 
-export const LayerView = memo(function LayerView({ flipped, pop, ...props }: LayerViewProps) {
+export const LayerView = memo(function LayerView({ flipped, pop, landing, ...props }: LayerViewProps) {
   const layer = useStorage((root) => root.layers[props.id]);
   if (!layer) return null;
 
@@ -54,7 +56,7 @@ export const LayerView = memo(function LayerView({ flipped, pop, ...props }: Lay
   if (rotation) content = <g transform={`rotate(${rotation} ${cx} ${cy})`}>{content}</g>;
   // A half turn around its own center leaves the layer's footprint where it was.
   if (flipped && UPRIGHT_TYPES.has(layer.type)) content = <g transform={`rotate(180 ${cx} ${cy})`}>{content}</g>;
-  if (!pop) return <g>{content}</g>;
+  if (!pop) return <g className={landing ? "animate-card-land" : undefined}>{content}</g>;
   // Outside the half turn, so the card flies the right way on a turned board too. The wrapping <g> is
   // there either way, so the card isn't remounted when its animation ends.
   const style = {
@@ -88,7 +90,7 @@ function LayerContent({
   onTextChange,
   onTextEditEnd,
   onTextToggleTask,
-}: Omit<LayerViewProps, "flipped"> & { layer: Readonly<Layer> }) {
+}: Omit<LayerViewProps, "flipped" | "pop" | "landing"> & { layer: Readonly<Layer> }) {
 
   const common = {
     onPointerDown: (e: React.PointerEvent) => onLayerPointerDown(e, id),

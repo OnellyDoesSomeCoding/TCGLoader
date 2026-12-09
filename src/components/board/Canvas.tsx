@@ -17,8 +17,9 @@ import {
 import { nanoid } from "nanoid";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { MadeCard } from "./cardMaker/CardMakerDialog";
-import { CARD_PX } from "./cardMaker/design";
+import type { NewCard } from "./cardMaker/CardMakerDialog";
+import { copyCardsJson } from "./cardMaker/copyJson";
+import { CARD_PX, kitOrDefault, type CardKit, type MadeCardRecord } from "./cardMaker/design";
 import {
   MAX_ITEM_CHARS,
   MAX_ITEM_NAME,
@@ -32,7 +33,7 @@ import {
 } from "./backpack";
 import { BACKPACK_MIME, BackpackPanel, useBackpack } from "./BackpackPanel";
 import { BoardHeader } from "./BoardHeader";
-import { CardBackDefs, CardImage } from "./CardArt";
+import { CardBackDefs, CardFlourish, CardImage, FLOURISH_MS, preloadImage } from "./CardArt";
 import {
   DEFAULT_PILE_SIZE,
   FINISH_NAMES,
@@ -42,6 +43,7 @@ import {
   ensureCardStorage,
   handCards,
   imageFromCard,
+  madeCards,
   nextFinish,
   pileCards,
   popTop,
@@ -68,7 +70,6 @@ import {
   rotateLayer,
   rotatePoint,
   screenToWorld,
-  selectionFrame as frameAround,
   strokeHit,
   uprightBox,
   type Frame,
@@ -77,7 +78,7 @@ import { HandTray } from "./HandTray";
 import { Icon } from "./Icon";
 import { LayerView, type Pop } from "./LayerView";
 import { LoadDialog, type LoadOptions } from "./LoadDialog";
-import { Cursors, DraftPath, OthersDrafts, OthersSelections, SelectionBox } from "./Overlays";
+import { Cursors, DraftPath, LiveSelectionBox, OthersDrafts, OthersSelections, PendingCard } from "./Overlays";
 import { PackRip } from "./PackArt";
 import { PackEditor } from "./PackEditor";
 import { MAX_PACK_COPIES, addToPack, newPack, packCards, ringAround, rollPack } from "./packs";
@@ -86,7 +87,7 @@ import { PileBrowser } from "./PileBrowser";
 import { MAX_PDF_BYTES, MAX_PDF_PAGES, PDF_TYPE, isPdf, renderPdfPages } from "./pdf";
 import { MAX_IMAGE_BYTES, imageSize, uploadImageFile } from "./upload";
 import { ShareDialog, type BoardInfo } from "./ShareDialog";
-import { StyleBar, Toolbar, type ContextAction, type StyleControls } from "./Toolbar";
+import { MORE_MENU, StyleBar, Toolbar, type ContextAction, type StyleControls } from "./Toolbar";
 import {
   COARSE_QUERY,
   COMPACT_QUERY,
@@ -102,6 +103,7 @@ import type {
   Camera,
   Card,
   DropTarget,
+  Finish,
   Handle,
   ImageLayer,
   InsertTool,
@@ -163,11 +165,9 @@ const TOOL_SHORTCUTS: Record<string, Tool> = {
   e: "eraser",
 };
 
-// The eraser takes out strokes within this many screen pixels of where it goes.
+// The eraser takes out strokes within this many screen pixels of where it goes. A ring this size
+// follows the pointer (or finger) while the eraser is picked, so you can see what it will take out.
 const ERASER_RADIUS = 8;
-const ERASER_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
-  `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><circle cx="10" cy="10" r="${ERASER_RADIUS}" fill="white" fill-opacity=".7" stroke="#27272a" stroke-width="1.5"/></svg>`,
-)}") 10 10, crosshair`;
 // Holding Shift while turning snaps to steps this big, in degrees.
 const ROTATE_SNAP = 15;
 
@@ -210,6 +210,22 @@ const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(mi
 
 // Which side of the table you sit on is remembered per board, in this browser only.
 const seatKey = (boardId: string) => `tcg-seat:${boardId}`;
+// Whether foil and holo cards you play from your hand shine as they land. Remembered in this browser.
+const SHINE_KEY = "tcg-play-shine";
+
+/**
+ * A card from the card maker on its way to the board, shown only to whoever made it. `blob` is the card
+ * once drawn and `preview` its object URL; `failed` says why it didn't make it, if it didn't.
+ */
+type PendingMadeCard = { key: string; card: NewCard; blob: Blob | null; preview: string | null; failed: string | null; box: XYWH };
+
+function initialShine() {
+  try {
+    return localStorage.getItem(SHINE_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
 
 function initialCamera(boardId: string): Camera {
   const camera: Camera = { x: 0, y: 0, zoom: 1, flipped: false };
@@ -308,6 +324,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
   const notes = board.mode === "notes";
   const rootRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
+  const shinePaused = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const sheetInputRef = useRef<HTMLInputElement>(null);
   const loadInputRef = useRef<HTMLInputElement>(null);
@@ -319,6 +336,8 @@ export function Canvas({ board }: { board: BoardInfo }) {
   // Fingers on the board, in client pixels, by pointer id.
   const touches = useRef(new Map<number, { x: number; y: number }>());
   const longPressTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // The eraser's ring. Moved straight on the DOM, so following the pointer doesn't re-render the board.
+  const eraserRef = useRef<SVGGElement>(null);
 
   const [camera, setCamera] = useState<Camera>(() => initialCamera(board.id));
   const [tool, setTool] = useState<Tool>("select");
@@ -336,22 +355,33 @@ export function Canvas({ board }: { board: BoardInfo }) {
   const [cardMakerOpen, setCardMakerOpen] = useState(false);
   // Images picked for "Load", waiting in the load dialog.
   const [loadFiles, setLoadFiles] = useState<File[] | null>(null);
-  const [browsePileId, setBrowsePileId] = useState<string | null>(null);
+  // The pile being looked through. `insert`: opened to put a card from your hand into it.
+  const [browsePile, setBrowsePile] = useState<{ id: string; insert: boolean } | null>(null);
   const [editPackId, setEditPackId] = useState<string | null>(null);
   // Packs being torn open right now, and the cards flying out of them, by card layer id.
   const [rips, setRips] = useState<{ key: string; pack: PackLayer & Turning }[]>([]);
   const [pops, setPops] = useState<ReadonlyMap<string, Pop>>(() => new Map());
+  // Foil and holo cards just played from someone's hand, shining as they land, by card layer id.
+  const [landings, setLandings] = useState<ReadonlyMap<string, { key: string; finish: Finish; box: XYWH }>>(() => new Map());
+  const [pendingCards, setPendingCards] = useState<PendingMadeCard[]>([]);
+  // Leaving while a made card is still on its way would lose it.
+  const creatingCards = pendingCards.some((p) => !p.failed);
+  useEffect(() => {
+    if (!creatingCards) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [creatingCards]);
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
-  const [handDrag, setHandDrag] = useState<{
-    index: number;
-    card: Card;
-    x: number;
-    y: number;
-    faceDown: boolean;
-  } | null>(null);
+  // The card being dragged out of your hand. Its ghost follows the pointer through handGhost and
+  // handGhostAt, not state, so dragging it doesn't redraw the whole board on every move.
+  const [handDrag, setHandDrag] = useState<{ index: number; card: Card; faceDown: boolean } | null>(null);
+  const handGhost = useRef<HTMLDivElement | null>(null);
+  const handGhostAt = useRef({ x: 0, y: 0 });
   // Touch stand-ins for Shift: add to the selection, and play cards from your hand or piles face down.
   const [multiSelect, setMultiSelect] = useState(false);
   const [playFaceDown, setPlayFaceDown] = useState(false);
+  const [playShine, setPlayShine] = useState(initialShine);
   const [backpackOpen, setBackpackOpen] = useState(false);
   // The backpack item being fetched to place on the board.
   const [placingId, setPlacingId] = useState<string | null>(null);
@@ -380,6 +410,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
 
   useEventListener(({ event }) => {
     if (event.type === "packOpened") showPackOpened(event.pack, event.cardIds);
+    else if (event.type === "cardPlayed") showCardLanding(event.id, event.finish, event.box);
   });
 
   useEffect(() => {
@@ -390,17 +421,9 @@ export function Canvas({ board }: { board: BoardInfo }) {
 
   // ---- Derived selection info -------------------------------------------
 
-  const storedFrame = useStorage(
-    useCallback(
-      (root) =>
-        frameAround(selection.map((id) => root.layers[id]).filter((l) => l !== undefined)),
-      [selection],
-    ),
-    shallow,
-  );
-  // While turning, the box turns as one, even when it's around several layers.
+  // While turning, the box turns as one, even when it's around several layers. Otherwise the box
+  // (LiveSelectionBox) follows the selection in storage itself, so a drag doesn't redraw the board.
   const [turningFrame, setTurningFrame] = useState<Frame | null>(null);
-  const selectionFrame = turningFrame ?? storedFrame;
 
   // With a locked layer selected, nothing about the selection can change until it's unlocked.
   const selectionLocked = useStorage(
@@ -448,6 +471,22 @@ export function Canvas({ board }: { board: BoardInfo }) {
           if (l?.type === "image") return l.finish ?? "plain";
         }
         return null;
+      },
+      [selection],
+    ),
+  );
+
+  // The selected cards from the card maker (so their JSON can be copied): each card's image URL once,
+  // one per line, in the order they were selected.
+  const selectedMadeUrls = useStorage(
+    useCallback(
+      (root) => {
+        const urls = new Set<string>();
+        for (const id of selection) {
+          const l = root.layers[id];
+          if (l?.type === "image" && root.madeCards?.[l.url]) urls.add(l.url);
+        }
+        return [...urls].join("\n");
       },
       [selection],
     ),
@@ -1005,6 +1044,28 @@ export function Canvas({ board }: { board: BoardInfo }) {
     [],
   );
 
+  const pileCount = useMutation(({ storage }, pileId: string) => storage.get("piles")?.get(pileId)?.length ?? 0, []);
+
+  /** Takes every card out of a pile, leaving it empty. One undo step. */
+  const clearPile = useMutation(({ storage }, pileId: string) => {
+    pileCards(storage, pileId).clear();
+  }, []);
+
+  /**
+   * Moves a card from your hand into a pile, `position` cards from the top (0 = on top, the pile's
+   * size = at the bottom), or at a random spot when `position` is null.
+   */
+  const handToPileAt = useMutation(({ storage, self }, handIndex: number, pileId: string, position: number | null) => {
+    const hand = handCards(storage, self.id);
+    const card = hand.get(handIndex);
+    if (!card) return;
+    hand.delete(handIndex);
+    const pile = pileCards(storage, pileId);
+    const fromTop = position ?? Math.floor(Math.random() * (pile.length + 1));
+    // The top is the end of the list.
+    pile.insert(card, clamp(pile.length - fromTop, 0, pile.length));
+  }, []);
+
   const shufflePile = useMutation(({ storage }, pileId: string) => {
     const pile = pileCards(storage, pileId);
     const cards = shuffled(pile.toJSON());
@@ -1069,16 +1130,19 @@ export function Canvas({ board }: { board: BoardInfo }) {
     return l?.type === "chip" ? l.label : null;
   }, []);
 
+  /** Puts a card from your hand on the board, centered on `at`. Returns the new layer, or null. */
   const playFromHand = useMutation(
     ({ storage, self, setMyPresence }, index: number, at: Point, faceDown: boolean) => {
       const hand = handCards(storage, self.id);
       const card = hand.get(index);
-      if (!card) return;
+      if (!card) return null;
       hand.delete(index);
       const id = nanoid();
-      storage.get("layers").set(id, new LiveObject<Layer>(imageFromCard(card, at.x, at.y, faceDown)));
+      const layer = imageFromCard(card, at.x, at.y, faceDown);
+      storage.get("layers").set(id, new LiveObject<Layer>(layer));
       storage.get("layerIds").push(id);
       setMyPresence({ selection: [id] }, { addToHistory: true });
+      return { id, layer };
     },
     [],
   );
@@ -1327,6 +1391,21 @@ export function Canvas({ board }: { board: BoardInfo }) {
     else if (drawn < n) setNotice(`Only ${drawn} card${drawn === 1 ? " was" : "s were"} left.`);
   }
 
+  function confirmClearPile(pileId: string) {
+    const pile = namedLayer(pileId);
+    if (pile === null) return;
+    if (anyLocked([pileId])) {
+      setNotice("Unlock the pile to clear it.");
+      return;
+    }
+    const count = pileCount(pileId);
+    if (count === 0) {
+      setNotice("That pile is already empty.");
+      return;
+    }
+    if (window.confirm(`Remove all ${count} card${count === 1 ? "" : "s"} from "${pile.name}"? Undo brings them back.`)) clearPile(pileId);
+  }
+
   function drawSeveral(pileId: string) {
     const answer = window.prompt("How many cards do you want to draw?", "2");
     const n = Number(answer);
@@ -1464,6 +1543,31 @@ export function Canvas({ board }: { board: BoardInfo }) {
         ? "No card can come up from this pack yet. Drag cards onto it, or give them a weight above 0."
         : `${empty} of the packs had no card that can come up.`,
     );
+  }
+
+  /** Plays a card's landing: it bounces as it lands while its shine flares. Skipped when the viewer asks for less motion. */
+  function showCardLanding(id: string, finish: Finish, box: XYWH) {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const key = nanoid();
+    setLandings((current) => new Map(current).set(id, { key, finish, box }));
+    setTimeout(
+      () =>
+        setLandings((current) => {
+          // A newer landing of the same card keeps playing.
+          if (current.get(id)?.key !== key) return current;
+          const next = new Map(current);
+          next.delete(id);
+          return next;
+        }),
+      FLOURISH_MS,
+    );
+  }
+
+  function changePlayShine(on: boolean) {
+    setPlayShine(on);
+    try {
+      localStorage.setItem(SHINE_KEY, on ? "on" : "off");
+    } catch {}
   }
 
   /** Plays a pack tearing open, and its cards flying out to their spots. */
@@ -1642,49 +1746,143 @@ export function Canvas({ board }: { board: BoardInfo }) {
     return id;
   }
 
+  /** Uploads a card image from the card maker. Resolves its URL, or null if it couldn't be uploaded. */
+  function uploadMadeCard(blob: Blob, name: string): Promise<string | null> {
+    return uploadImage(new File([blob], `${name}.${blob.type === "image/webp" ? "webp" : "png"}`, { type: blob.type }));
+  }
+
+  /** How the cards at `urls` were made, and the board's kit, to copy them as JSON. Changes nothing. */
+  const madeCardDesigns = useMutation(({ storage }, urls: readonly string[]) => {
+    const made = storage.get("madeCards");
+    const designs = urls.flatMap((url) => {
+      const record = made?.get(url);
+      return record ? [record.design] : [];
+    });
+    return { designs, kit: kitOrDefault(storage.get("cardKit") as CardKit | undefined) };
+  }, []);
+
+  /** Copies the selected cards from the card maker to the clipboard as card JSON, without pictures. */
+  async function copySelectedCardsJson(urls: readonly string[]) {
+    const { designs, kit } = madeCardDesigns(urls);
+    if (designs.length === 0) return;
+    try {
+      await copyCardsJson(designs, kit);
+      setNotice(
+        `${designs.length === 1 ? "Card" : `${designs.length} cards`} copied as JSON. Paste into Create a card to make ${designs.length === 1 ? "a new card" : "new cards"} from ${designs.length === 1 ? "it" : "them"}.`,
+      );
+    } catch {
+      setNotice("Couldn't copy to the clipboard. The browser didn't allow it.");
+    }
+  }
+
+  /** Puts made cards' layers on the board and remembers how each was made, as one undo step. */
+  const placeMadeCards = useMutation(
+    ({ storage, setMyPresence }, entries: readonly [string, Layer][], records: readonly [string, MadeCardRecord][]) => {
+      const made = madeCards(storage);
+      for (const [url, record] of records) made.set(url, record);
+      for (const [id, layer] of entries) {
+        storage.get("layers").set(id, new LiveObject(layer));
+        storage.get("layerIds").push(id);
+      }
+      setMyPresence({ selection: entries.map(([id]) => id) }, { addToHistory: true });
+    },
+    [],
+  );
+
   /**
-   * Uploads cards made with the card maker and places them in the middle of the screen, in rows of
-   * MADE_CARDS_PER_ROW, as one undo step. Returns which cards were placed (an upload can fail).
+   * Puts cards from the card maker on the board: at once as placeholders (only you see them), in rows
+   * of MADE_CARDS_PER_ROW in the middle of the screen, then for real once they're drawn and uploaded.
    */
-  async function addMadeCards(cards: MadeCard[]): Promise<boolean[]> {
-    const urls: (string | null)[] = cards.map(() => null);
-    // A few at a time, so a big batch doesn't start hundreds of uploads at once.
+  function addMadeCards(cards: NewCard[]) {
+    const { width, height } = cardSizeFor(CARD_PX.width, CARD_PX.height);
+    const center = viewportCenter();
+    const columns = Math.min(MADE_CARDS_PER_ROW, cards.length);
+    const rows = Math.ceil(cards.length / columns);
+    const left = center.x - (columns * width + (columns - 1) * CARD_SPACING) / 2;
+    const top = center.y - (rows * height + (rows - 1) * CARD_SPACING) / 2;
+    const added = cards.map(
+      (card, i): PendingMadeCard => ({
+        key: nanoid(),
+        card,
+        blob: null,
+        preview: null,
+        failed: null,
+        box: {
+          x: left + (i % columns) * (width + CARD_SPACING),
+          y: top + Math.floor(i / columns) * (height + CARD_SPACING),
+          width,
+          height,
+        },
+      }),
+    );
+    setPendingCards((list) => [...list, ...added]);
+    setTool("select");
+    finishMadeCards(added);
+  }
+
+  /**
+   * Draws and uploads placeholder cards, a few at a time, then swaps the ones that made it for real
+   * cards, as one undo step. The rest stay as placeholders that say what went wrong.
+   */
+  async function finishMadeCards(cards: PendingMadeCard[]) {
+    const done: [PendingMadeCard, string, MadeCardRecord][] = [];
+    const failed = new Map<string, string>();
     let next = 0;
-    async function uploadNext() {
+    async function finishNext() {
       while (next < cards.length) {
-        const i = next++;
-        const { blob, name } = cards[i];
-        urls[i] = await uploadImage(new File([blob], `${name}.${blob.type === "image/webp" ? "webp" : "png"}`, { type: blob.type }));
+        const pending = cards[next++];
+        let blob = pending.blob;
+        if (!blob) {
+          try {
+            blob = await pending.card.blob;
+          } catch {
+            failed.set(pending.key, "Couldn't draw this card");
+            continue;
+          }
+          const drawn = blob;
+          const preview = URL.createObjectURL(drawn);
+          setPendingCards((list) => list.map((p) => (p.key === pending.key ? { ...p, blob: drawn, preview } : p)));
+        }
+        const url = await uploadMadeCard(blob, pending.card.name);
+        if (!url) {
+          failed.set(pending.key, "Couldn't upload this card");
+          continue;
+        }
+        await preloadImage(url);
+        done.push([pending, url, { design: pending.card.design }]);
       }
     }
-    await Promise.all(Array.from({ length: Math.min(MADE_CARD_UPLOADS, cards.length) }, uploadNext));
-    const placed = urls.filter((url): url is string => url !== null);
-    if (placed.length > 0) {
-      const { width, height } = cardSizeFor(CARD_PX.width, CARD_PX.height);
-      const center = viewportCenter();
-      const columns = Math.min(MADE_CARDS_PER_ROW, placed.length);
-      const rows = Math.ceil(placed.length / columns);
-      const left = center.x - (columns * width + (columns - 1) * CARD_SPACING) / 2;
-      const top = center.y - (rows * height + (rows - 1) * CARD_SPACING) / 2;
-      insertLayers(
-        placed.map((url, i): [string, Layer] => [
-          nanoid(),
-          {
-            type: "image",
-            url,
-            x: left + (i % columns) * (width + CARD_SPACING),
-            y: top + Math.floor(i / columns) * (height + CARD_SPACING),
-            width,
-            height,
-          },
-        ]),
+    await Promise.all(Array.from({ length: Math.min(MADE_CARD_UPLOADS, cards.length) }, finishNext));
+    // In the order they were laid out, so they stack the same way.
+    done.sort((a, b) => cards.indexOf(a[0]) - cards.indexOf(b[0]));
+    if (done.length > 0) {
+      placeMadeCards(
+        done.map(([pending, url]): [string, Layer] => [nanoid(), { type: "image", url, ...pending.box }]),
+        done.map(([, url, record]) => [url, record]),
       );
-      setTool("select");
     }
-    const failed = cards.length - placed.length;
-    if (failed === 0) setNotice(cards.length === 1 ? "Card created." : `${cards.length} cards created.`);
-    else if (cards.length > 1) setNotice(`${placed.length} of ${cards.length} cards created; ${failed} couldn't be uploaded.`);
-    return urls.map((url) => url !== null);
+    const placed = new Set(done.map(([pending]) => pending.key));
+    setPendingCards((list) => {
+      for (const p of list) if (placed.has(p.key) && p.preview) URL.revokeObjectURL(p.preview);
+      return list.flatMap((p) => (placed.has(p.key) ? [] : failed.has(p.key) ? [{ ...p, failed: failed.get(p.key)! }] : [p]));
+    });
+    if (failed.size === 0) setNotice(cards.length === 1 ? "Card created." : `${cards.length} cards created.`);
+    else if (cards.length > 1) setNotice(`${done.length} of ${cards.length} cards created. Retry the others on the board.`);
+  }
+
+  function retryMadeCard(key: string) {
+    const pending = pendingCards.find((p) => p.key === key);
+    if (!pending?.blob) return;
+    const retry = { ...pending, failed: null };
+    setPendingCards((list) => list.map((p) => (p.key === key ? retry : p)));
+    finishMadeCards([retry]);
+  }
+
+  function dropMadeCard(key: string) {
+    setPendingCards((list) => {
+      for (const p of list) if (p.key === key && p.preview) URL.revokeObjectURL(p.preview);
+      return list.filter((p) => p.key !== key);
+    });
   }
 
   /** Uploads every sheet, cuts them and stacks all the cards in a new pile centered on `at`. */
@@ -1803,7 +2001,6 @@ export function Canvas({ board }: { board: BoardInfo }) {
     };
   }
 
-  /** Drops what one finger was doing when a second one lands. Moves already made stay. */
   function cancelGesture() {
     clearTimeout(longPressTimer.current);
     const g = gesture.current;
@@ -1838,7 +2035,22 @@ export function Canvas({ board }: { board: BoardInfo }) {
     }
   }
 
+  /** Puts the eraser's ring under the pointer, or hides it when `e` is null. */
+  function moveEraser(e: { clientX: number; clientY: number } | null) {
+    const ring = eraserRef.current;
+    const svg = svgRef.current;
+    if (!ring || !svg) return;
+    if (!e) {
+      ring.setAttribute("visibility", "hidden");
+      return;
+    }
+    const rect = svg.getBoundingClientRect();
+    ring.setAttribute("transform", `translate(${e.clientX - rect.left} ${e.clientY - rect.top})`);
+    ring.setAttribute("visibility", "visible");
+  }
+
   function onCanvasPointerDown(e: React.PointerEvent) {
+    if (tool === "eraser") moveEraser(e);
     if (editingId) {
       // This click just ends text editing. A tap on a phone doesn't take focus from the text box, so blur it here.
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -1945,6 +2157,12 @@ export function Canvas({ board }: { board: BoardInfo }) {
     gesture.current = { mode: "pilePress", pileId: id, origin: toWorld(e), shift: e.shiftKey };
   }
 
+  /** Puts the hand-drag ghost (when it's showing) under the pointer. */
+  function moveHandGhost(ghost: HTMLDivElement | null) {
+    handGhost.current = ghost;
+    if (ghost) ghost.style.transform = `translate(${handGhostAt.current.x}px, ${handGhostAt.current.y}px)`;
+  }
+
   /** Dragging a card out of your hand: onto the board (Shift = face down) or onto a pile. */
   function onHandCardPointerDown(e: React.PointerEvent, index: number, card: Card) {
     if (e.button !== 0) return;
@@ -1953,6 +2171,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
     const startY = e.clientY;
     const touch = e.pointerType === "touch";
     let dragging = false;
+    let shownFaceDown = false;
     let drop: DropTarget | null = null;
 
     const move = (ev: PointerEvent) => {
@@ -1963,11 +2182,15 @@ export function Canvas({ board }: { board: BoardInfo }) {
         // A finger moving sideways scrolls the hand; the browser cancels this drag when it does.
         if (touch && Math.abs(dx) > Math.abs(dy)) return;
       }
+      const faceDown = ev.shiftKey || playFaceDown;
+      if (!dragging || faceDown !== shownFaceDown) setHandDrag({ index, card, faceDown });
       dragging = true;
+      shownFaceDown = faceDown;
+      handGhostAt.current = { x: ev.clientX, y: ev.clientY };
+      moveHandGhost(handGhost.current);
       const p = toWorld(ev);
       cursorRef.current = p;
       updateMyPresence({ cursor: p });
-      setHandDrag({ index, card, x: ev.clientX, y: ev.clientY, faceDown: ev.shiftKey || playFaceDown });
       const next = isOverHand(ev.clientX, ev.clientY) ? null : dropTargetAt(ev.clientX, ev.clientY, p, []);
       if (!sameDrop(next, drop)) {
         drop = next;
@@ -1985,15 +2208,24 @@ export function Canvas({ board }: { board: BoardInfo }) {
       if (drop?.kind === "backpack") saveToBackpack(dataFromCard(card), false);
       else if (drop?.kind === "pile") handToPile(index, drop.id);
       else if (drop?.kind === "pack") noteAlreadyInPack(handToPack(index, drop.id) ? 0 : 1);
-      else playFromHand(index, toWorld(ev), ev.shiftKey || playFaceDown);
+      else {
+        const played = playFromHand(index, toWorld(ev), ev.shiftKey || playFaceDown);
+        // Face up foil and holo cards shine as they land, for everyone.
+        const { layer } = played ?? {};
+        if (played && layer?.finish && !layer.faceDown && playShine) {
+          const box = { x: layer.x, y: layer.y, width: layer.width, height: layer.height };
+          broadcast({ type: "cardPlayed", id: played.id, finish: layer.finish, box });
+          showCardLanding(played.id, layer.finish, box);
+        }
+      }
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", end);
     window.addEventListener("pointercancel", end);
   }
 
-  function onHandlePointerDown(e: React.PointerEvent, handle: Handle) {
-    if (e.button !== 0 || !selectionFrame) return;
+  function onHandlePointerDown(e: React.PointerEvent, handle: Handle, frame: Frame) {
+    if (e.button !== 0) return;
     e.stopPropagation();
     capture(e);
     const layers = snapshotSelection();
@@ -2001,7 +2233,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
     gesture.current = {
       mode: "resizing",
       handle,
-      frame: selectionFrame,
+      frame,
       layers,
       keepAspect: Object.values(layers).some((l) => KEEP_ASPECT_TYPES.includes(l.type)),
     };
@@ -2012,17 +2244,18 @@ export function Canvas({ board }: { board: BoardInfo }) {
     return (Math.atan2(p.y - frame.cy, p.x - frame.cx) * 180) / Math.PI;
   }
 
-  function onRotatePointerDown(e: React.PointerEvent) {
-    if (e.button !== 0 || !selectionFrame) return;
+  function onRotatePointerDown(e: React.PointerEvent, frame: Frame) {
+    if (e.button !== 0) return;
     e.stopPropagation();
     capture(e);
     const layers = snapshotSelection();
     history.pause();
-    gesture.current = { mode: "rotating", frame: selectionFrame, startAngle: angleFrom(selectionFrame, toWorld(e)), layers };
-    setTurningFrame(selectionFrame);
+    gesture.current = { mode: "rotating", frame, startAngle: angleFrom(frame, toWorld(e)), layers };
+    setTurningFrame(frame);
   }
 
   function onPointerMove(e: React.PointerEvent) {
+    if (tool === "eraser") moveEraser(e);
     if (touches.current.has(e.pointerId)) touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const g = gesture.current;
     if (g.mode === "pinching") {
@@ -2466,19 +2699,35 @@ export function Canvas({ board }: { board: BoardInfo }) {
   if (onePile) {
     contextActions.push(
       { label: "Draw", icon: "draw", title: "Draw the top card into your hand", onClick: () => draw(onePile, 1) },
-      { label: "Draw…", icon: "draw", title: "Draw several cards into your hand", onClick: () => drawSeveral(onePile) },
+      { label: "Shuffle", icon: "shuffle", onClick: () => shufflePile(onePile) },
+      { label: "Look through", icon: "eye", onClick: () => setBrowsePile({ id: onePile, insert: false }) },
+      { label: "Draw several…", icon: "draw", menu: "Pile", title: "Draw several cards into your hand", onClick: () => drawSeveral(onePile) },
       {
         label: "Take top",
         icon: "take",
+        menu: "Pile",
         title: "Put the top card on the board (or drag it off the pile)",
         onClick: () => {
           if (!takeTopToBoard(onePile, null, false)) setNotice("That pile is empty.");
         },
       },
-      { label: "Shuffle", icon: "shuffle", onClick: () => shufflePile(onePile) },
-      { label: "Flip", icon: "flip", title: "Flip the pile (F)", onClick: () => flipLayers([onePile]) },
-      { label: "Look through", icon: "eye", onClick: () => setBrowsePileId(onePile) },
-      { label: "Rename", icon: "rename", onClick: () => renameLayer(onePile) },
+      {
+        label: "Insert…",
+        icon: "to_hand",
+        menu: "Pile",
+        title: "Put a card from your hand into the pile at any position: top, bottom, random or a number of cards down",
+        onClick: () => setBrowsePile({ id: onePile, insert: true }),
+      },
+      { label: "Flip", icon: "flip", menu: "Pile", shortcut: "F", title: "Flip the pile", onClick: () => flipLayers([onePile]) },
+      { label: "Rename", icon: "rename", menu: "Pile", onClick: () => renameLayer(onePile) },
+      {
+        label: "Clear",
+        icon: "trash",
+        menu: "Pile",
+        danger: true,
+        title: "Remove every card from the pile (Undo brings them back)",
+        onClick: () => confirmClearPile(onePile),
+      },
     );
   }
   const oneCounter = selection.length === 1 && selectedTypes[0] === "counter" ? selection[0] : null;
@@ -2543,18 +2792,31 @@ export function Canvas({ board }: { board: BoardInfo }) {
     const packId = selection[0];
     contextActions.push(
       { label: "Edit", icon: "sliders", title: "Name, cover, cards per pack and each card's chance", onClick: () => setEditPackId(packId) },
-      { label: "Make copies…", icon: "duplicate", title: "Print more of this pack, with the same cards", onClick: () => makePackCopies(packId) },
+      { label: "Make copies…", icon: "duplicate", menu: MORE_MENU, title: "Print more of this pack, with the same cards", onClick: () => makePackCopies(packId) },
     );
   }
   if (selectedTypes.includes("image") && notes) {
     contextActions.push({ label: "Rotate", icon: "rotate", title: "Turn 90° right (or double-click it)", onClick: () => rotateCards(selection) });
   } else if (selectedTypes.includes("image")) {
     contextActions.push(
-      { label: "Add to hand", icon: "to_hand", onClick: () => moveSelectionTo({ kind: "hand" }) },
-      { label: "Make pile", icon: "pile", onClick: makePile },
       { label: "Flip", icon: "flip", title: "Flip (F)", onClick: () => flipLayers(selection) },
-      { label: "Rotate", icon: "rotate", title: "Turn 90° right (double-click a card)", onClick: () => rotateCards(selection) },
+      { label: "Add to hand", icon: "to_hand", onClick: () => moveSelectionTo({ kind: "hand" }) },
+      { label: "Rotate", icon: "rotate", menu: "Card", title: "Turn 90° right (or double-click a card)", onClick: () => rotateCards(selection) },
+      { label: "Make pile", icon: "pile", menu: "Card", onClick: makePile },
     );
+    if (selectedMadeUrls) {
+      const urls = selectedMadeUrls.split("\n");
+      contextActions.push({
+        label: "Copy card JSON",
+        icon: "copy",
+        menu: "Card",
+        title:
+          urls.length === 1
+            ? "Copy this card's details (without its picture), to paste into Create a card as a new card"
+            : `Copy these ${urls.length} cards' details (without pictures), to paste into Create a card as new cards`,
+        onClick: () => copySelectedCardsJson(urls),
+      });
+    }
   }
   if (selectedFinish && !notes) {
     contextActions.push({
@@ -2568,6 +2830,7 @@ export function Canvas({ board }: { board: BoardInfo }) {
     contextActions.push({
       label: "Save to backpack",
       icon: "backpack",
+      menu: MORE_MENU,
       title: "Save a copy to your backpack, to bring to any board (or drag it onto the open backpack)",
       onClick: () => saveSelectionToBackpack(true),
     });
@@ -2576,15 +2839,18 @@ export function Canvas({ board }: { board: BoardInfo }) {
     contextActions.push({ label: "Edit text", icon: "text", title: "Edit the text (Enter, or double-click it)", onClick: () => editText(selection[0]) });
   }
   if (selection.length === 1 && selectedTypes[0] === "image" && !notes) {
-    contextActions.push({ label: "Cut into cards", icon: "scissors", onClick: () => setCutTargetId(selection[0]) });
+    contextActions.push({ label: "Cut into cards", icon: "scissors", menu: "Card", onClick: () => setCutTargetId(selection[0]) });
   }
 
   let cursor = "default";
   if (panning) cursor = "grabbing";
   else if (spaceHeld || tool === "hand") cursor = "grab";
   else if (tool === "text") cursor = "text";
-  else if (tool === "eraser") cursor = ERASER_CURSOR;
+  // The eraser's ring stands in for the pointer.
+  else if (tool === "eraser") cursor = "none";
   else if (tool !== "select") cursor = "crosshair";
+  // Cards, piles and counters show their own grab and click pointers, but only the select tool uses them.
+  const toolCursor = cursor !== "default";
 
   const gridSize = 24 * camera.zoom;
 
@@ -2624,6 +2890,8 @@ export function Canvas({ board }: { board: BoardInfo }) {
       onFlippedChange={changeSeat}
       faceDown={playFaceDown}
       onFaceDownChange={setPlayFaceDown}
+      shine={playShine}
+      onShineChange={changePlayShine}
     />
   );
 
@@ -2643,14 +2911,17 @@ export function Canvas({ board }: { board: BoardInfo }) {
     >
       <svg
         ref={svgRef}
-        className="absolute inset-0 h-full w-full"
+        className={`absolute inset-0 h-full w-full ${toolCursor ? "board-tool-cursor" : ""}`}
         style={{ cursor }}
         onPointerDownCapture={onCanvasPointerDownCapture}
         onPointerDown={onCanvasPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
-        onPointerLeave={() => updateMyPresence({ cursor: null })}
+        onPointerLeave={() => {
+          updateMyPresence({ cursor: null });
+          moveEraser(null);
+        }}
         onDragOver={(e) => {
           // A backpack item dragged from the panel is placed where it's dropped.
           if (e.dataTransfer.types.includes(BACKPACK_MIME)) {
@@ -2694,7 +2965,26 @@ export function Canvas({ board }: { board: BoardInfo }) {
               isEditing={editingId === id}
               isDropTarget={dropLayerId(dropTarget) === id}
               pop={pops.get(id)}
+              landing={landings.has(id)}
               {...stableHandlers}
+            />
+          ))}
+          {[...landings.values()].map(({ key, finish, box }) => (
+            // Upright, like the card, when the board is turned for Player 2.
+            <g key={key} transform={camera.flipped ? `rotate(180 ${box.x + box.width / 2} ${box.y + box.height / 2})` : undefined}>
+              <CardFlourish id={key} finish={finish} {...box} />
+            </g>
+          ))}
+          {pendingCards.map((p) => (
+            <PendingCard
+              key={p.key}
+              box={p.box}
+              preview={p.preview}
+              failed={p.failed}
+              zoom={camera.zoom}
+              flipped={camera.flipped}
+              onRetry={p.blob ? () => retryMadeCard(p.key) : undefined}
+              onRemove={() => dropMadeCard(p.key)}
             />
           ))}
           {rips.map(({ key, pack }) => {
@@ -2710,14 +3000,14 @@ export function Canvas({ board }: { board: BoardInfo }) {
             );
           })}
           <OthersSelections zoom={camera.zoom} />
-          {selectionFrame && !editingId && (
-            <SelectionBox
-              frame={selectionFrame}
+          {selection.length > 0 && !editingId && (
+            <LiveSelectionBox
+              selection={selection}
+              turningFrame={turningFrame}
               zoom={camera.zoom}
               flipped={camera.flipped}
               showHandles={tool === "select"}
               locked={selectionLocked}
-              angle={turningFrame?.rotation ?? null}
               onHandlePointerDown={onHandlePointerDown}
               onRotatePointerDown={onRotatePointerDown}
             />
@@ -2738,6 +3028,14 @@ export function Canvas({ board }: { board: BoardInfo }) {
           {myDraft && <DraftPath points={myDraft} color={style.color} width={style.strokeWidth} />}
           <Cursors zoom={camera.zoom} flipped={camera.flipped} />
         </g>
+        {tool === "eraser" && (
+          // In screen pixels, outside the camera, so it's the same size at any zoom. A dark ring inside
+          // a light one shows on any background.
+          <g ref={eraserRef} visibility="hidden" pointerEvents="none">
+            <circle r={ERASER_RADIUS} fill="rgb(255 255 255 / 0.45)" stroke="white" strokeWidth={3.5} />
+            <circle r={ERASER_RADIUS} fill="none" stroke="#18181b" strokeWidth={1.5} />
+          </g>
+        )}
       </svg>
 
       <BoardHeader name={board.name} compact={compact} onShare={() => setShareOpen(true)} />
@@ -2825,10 +3123,11 @@ export function Canvas({ board }: { board: BoardInfo }) {
 
       {handDrag && (
         <div
-          className="pointer-events-none fixed z-40 opacity-90 drop-shadow-xl"
+          className="pointer-events-none fixed z-40 opacity-90 drop-shadow-xl will-change-transform"
+          ref={moveHandGhost}
           style={{
-            left: handDrag.x - (handDrag.card.width * camera.zoom) / 2,
-            top: handDrag.y - (handDrag.card.height * camera.zoom) / 2,
+            left: -(handDrag.card.width * camera.zoom) / 2,
+            top: -(handDrag.card.height * camera.zoom) / 2,
           }}
         >
           <CardImage
@@ -2892,11 +3191,13 @@ export function Canvas({ board }: { board: BoardInfo }) {
 
       {shareOpen && <ShareDialog board={board} onClose={() => setShareOpen(false)} />}
 
-      {browsePileId && (
+      {browsePile && (
         <PileBrowser
-          pileId={browsePileId}
-          onClose={() => setBrowsePileId(null)}
-          onTake={(index, to) => takeFromPile(browsePileId, index, to)}
+          pileId={browsePile.id}
+          startWithInsert={browsePile.insert}
+          onClose={() => setBrowsePile(null)}
+          onTake={(index, to) => takeFromPile(browsePile.id, index, to)}
+          onInsert={(handIndex, position) => handToPileAt(handIndex, browsePile.id, position)}
         />
       )}
 

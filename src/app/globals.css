@@ -91,6 +91,61 @@ body {
   }
 }
 
+/* With a tool other than select, the board's cursor shows everywhere, even over cards and piles. */
+.board-tool-cursor * {
+  cursor: inherit !important;
+}
+
+/*
+ * A foil or holo card played from a hand: it lands with a little bounce while a ring of light spreads
+ * from it, a sheen sweeps across it and (holo) rainbow sparkles burst out. See CardFlourish in CardArt.tsx.
+ * --sweep: how far the sheen travels; --dx and --dy: where each sparkle flies, in board units.
+ */
+@keyframes card-land {
+  0% { transform: scale(1.14); filter: brightness(1.5); }
+  55% { transform: scale(0.98); }
+  100% { transform: none; filter: none; }
+}
+
+@keyframes flourish-ring {
+  0% { transform: scale(1); opacity: 0.95; }
+  100% { transform: scale(1.35); opacity: 0; }
+}
+
+@keyframes flourish-sweep {
+  from { transform: translateX(0); }
+  to { transform: translateX(var(--sweep)); }
+}
+
+@keyframes flourish-spark {
+  0% { transform: translate(0, 0) scale(0.2) rotate(0); opacity: 0; }
+  20% { opacity: 1; }
+  100% { transform: translate(var(--dx), var(--dy)) scale(1) rotate(90deg); opacity: 0; }
+}
+
+.animate-card-land { animation: card-land 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.1); }
+.flourish-ring { animation: flourish-ring 0.9s ease-out forwards; }
+.flourish-sweep { animation: flourish-sweep 0.7s ease-in-out 0.05s both; }
+.flourish-spark { animation: flourish-spark 0.85s ease-out both; }
+
+.animate-card-land,
+.flourish-ring,
+.flourish-spark {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-card-land,
+  .flourish-ring,
+  .flourish-sweep,
+  .flourish-spark {
+    animation: none;
+    opacity: 0;
+  }
+  .animate-card-land { opacity: 1; }
+}
+
 /* Same dot grid as the board canvas. */
 @utility bg-dots {
   background-image: radial-gradient(#d4d4d8 1px, transparent 1px);
